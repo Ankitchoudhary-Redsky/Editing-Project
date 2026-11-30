@@ -142,8 +142,18 @@ export function useImageUpload({
       resizeDisplay();
       suppressHistoryRef.current = false
       syncObjects();
-      await onUploadedImage?.(file);
       onProgress?.(100);
+      if (onUploadedImage) {
+        void Promise.resolve()
+          .then(() => onUploadedImage(file))
+          .catch((error: unknown) => {
+            if (requestId !== uploadRequestRef.current) return;
+            const message = error instanceof Error
+              ? error.message
+              : "The shared image upload failed.";
+            setNotice(`Image is ready locally, but cloud saving failed: ${message}`);
+          });
+      }
     } catch (error) {
       if (requestId === uploadRequestRef.current) {
         const message =

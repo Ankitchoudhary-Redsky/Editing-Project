@@ -922,6 +922,10 @@ export function useCanvasCollaboration({
   const createFromUpload = useCallback(
     async (file: File) => {
       if (!isSupabaseConfigured) return;
+      const timeoutId = window.setTimeout(() => {
+        setSaveStatus("local");
+        setNotice("Image is ready locally, but cloud saving is taking longer than expected.");
+      }, 30_000);
       try {
         await createDocument(file);
       } catch (error) {
@@ -931,9 +935,11 @@ export function useCanvasCollaboration({
             ? `Image is local, but shared upload failed: ${error.message}`
             : "Image is local, but shared upload failed.",
         );
+      } finally {
+        window.clearTimeout(timeoutId);
       }
     },
-    [createDocument, setNotice],
+    [createDocument, setNotice, setSaveStatus],
   );
 
 
