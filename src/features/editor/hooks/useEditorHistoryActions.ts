@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react'
 import type { EditorSnapshot, UseEditorHistoryActionsOptions } from '../model/types'
-import { DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH } from '../model/constants'
+import { DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH, hasCanvasDocument } from '../model/constants'
 import { fitBaseImageInsideCanvas } from '../operations/loadLocalImage'
 import { restartAnimatedStickers } from '../operations/animatedStickerPlayback'
 
@@ -42,17 +42,19 @@ export function useEditorHistoryActions({
       suppressHistoryRef.current = true
       try {
         const snapshot = JSON.parse(serializedSnapshot) as EditorSnapshot
-        const needsLegacyImageFit = snapshot.width !== DEFAULT_PAGE_WIDTH || snapshot.height !== DEFAULT_PAGE_HEIGHT
-        canvas.setDimensions({ width: DEFAULT_PAGE_WIDTH, height: DEFAULT_PAGE_HEIGHT })
+        const width = Number(snapshot.width) || DEFAULT_PAGE_WIDTH
+        const height = Number(snapshot.height) || DEFAULT_PAGE_HEIGHT
+        const needsLegacyImageFit = width !== DEFAULT_PAGE_WIDTH || height !== DEFAULT_PAGE_HEIGHT
+        canvas.setDimensions({ width, height })
         await canvas.loadFromJSON(restoreScene(snapshot))
         if (canvasRef.current !== canvas) return
         if (needsLegacyImageFit)
-          fitBaseImageInsideCanvas(canvas, DEFAULT_PAGE_WIDTH, DEFAULT_PAGE_HEIGHT)
+          fitBaseImageInsideCanvas(canvas, width, height)
         restoreTables(canvas)
         void restartAnimatedStickers(canvas)
         canvas.requestRenderAll()
 
-        setDimensions({ width: DEFAULT_PAGE_WIDTH, height: DEFAULT_PAGE_HEIGHT })
+        setDimensions({ width, height })
         const restoredBackgroundRemoved = snapshot.editor?.backgroundRemoved ?? false
         const restoredBackgroundColor = snapshot.editor?.backgroundColor ?? '#ffffff'
         backgroundRemovedRef.current = restoredBackgroundRemoved
@@ -72,7 +74,7 @@ export function useEditorHistoryActions({
         setImageThumbnail(imageObjectRef.current
           ? canvas.toDataURL({ format: 'png', multiplier: 0.12 })
           : '')
-        setHasDocument(canvas.getObjects().length > 0)
+        setHasDocument(hasCanvasDocument(canvas))
         syncHistoryControls()
         touchHistory()
       } finally {

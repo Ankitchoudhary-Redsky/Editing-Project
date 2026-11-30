@@ -26,6 +26,7 @@ export function getCanvasAssetUrl(
   storagePath: string,
   storageBucket = CANVAS_STORAGE_BUCKET,
 ) {
+  if (!storagePath.trim()) return "";
   const supabase = getSupabaseClient();
   const { data } = supabase.storage
     .from(storageBucket)

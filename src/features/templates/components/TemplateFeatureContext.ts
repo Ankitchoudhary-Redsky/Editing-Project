@@ -18,6 +18,7 @@ export type TemplateFeatureContextValue = ReturnType<typeof useTemplates> & {
   detailsTemplate: EditorTemplate | null
   setDetailsTemplate: Dispatch<SetStateAction<EditorTemplate | null>>
   applyTemplate: (template: EditorTemplate) => Promise<boolean>
+  applyTemplateToNewCanvas: (template: EditorTemplate) => Promise<boolean>
   saveCurrentTemplate: (input: TemplateSaveInput) => Promise<EditorTemplate>
   updateCurrentTemplate: (template: EditorTemplate) => Promise<EditorTemplate | null>
   renameTemplate: (template: EditorTemplate, name: string) => Promise<EditorTemplate>

@@ -77,14 +77,15 @@ export function useEditorDocumentActions({
 
   const deleteImage = () => {
     const canvas = canvasRef.current;
-    if (!canvas || !imageObjectRef.current) return;
+    if (!canvas) return;
 
+    const imageObject = imageObjectRef.current;
     const hasLayout = canvas
       .getObjects()
       .some((object) => String(object.get("name") ?? "").startsWith("layout-"));
     suppressHistoryRef.current = true;
-    if (hasLayout) {
-      canvas.remove(imageObjectRef.current);
+    if (hasLayout && imageObject) {
+      canvas.remove(imageObject);
       canvas
         .getObjects()
         .filter((object) => object.get("name") === "editor-frame-overlay")

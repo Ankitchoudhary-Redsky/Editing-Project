@@ -415,6 +415,7 @@ export interface EditorContextValue {
     uploadFile: (
       file?: File,
       onProgress?: (progress: number) => void,
+      options?: { replaceExisting?: boolean },
     ) => Promise<string | null>;
     addSignatureImage: (file: File) => Promise<void>;
     setDraggingFile: Dispatch<SetStateAction<boolean>>;

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import {
   assertCanvasDocumentsAvailable,
+  createBlankCanvasDocument,
   createCanvasDocument,
   listCanvasDocuments,
   listOriginalImagesFromStorage,
@@ -27,11 +28,31 @@ import {
 } from "./canvasRealtimeService";
 import { getGuestClientId, getSocketClient } from "./socketClient";
 import { isSupabaseConfigured } from "./supabaseClient";
+import { hasCanvasDocument } from "../model/constants";
 
 type SaveStatus = "local" | "saved" | "saving" | "unsaved" | "error";
 type ConnectionStatus = "offline" | "connecting" | "connected" | "disconnected";
 type ObjectClock = { timestamp: string; clientId: string };
 const WORKSPACE_CACHE_KEY = "estudio-canvas-workspace-v1";
+const CURRENT_WORKSPACE_KEY = "estudio-current-workspace-v1";
+
+function readCurrentWorkspaceId() {
+  try {
+    return sessionStorage.getItem(CURRENT_WORKSPACE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeCurrentWorkspaceId(workspaceId: string) {
+  try {
+    if (workspaceId) sessionStorage.setItem(CURRENT_WORKSPACE_KEY, workspaceId);
+    else sessionStorage.removeItem(CURRENT_WORKSPACE_KEY);
+  } catch {
+    // Keep using the in-memory workspace when browser storage is unavailable.
+  }
+}
+
 
 function readWorkspaceCache(): CanvasLibraryItem[] {
   try {
@@ -225,6 +246,7 @@ export function useCanvasCollaboration({
   const documentIdRef = useRef("");
   const storageOnlySessionRef = useRef(false);
   const documentRef = useRef<CanvasDocument | null>(null);
+  const workspaceIdRef = useRef(readCurrentWorkspaceId());
   const versionRef = useRef(0);
   const originalImageIdRef = useRef("");
   const originalImageUrlRef = useRef("");
@@ -479,7 +501,7 @@ export function useCanvasCollaboration({
         canvas.requestRenderAll();
         setDimensions({ width: state.width, height: state.height });
         imageObjectRef.current = originalImage ?? null;
-        setHasDocument(canvas.getObjects().length > 0);
+        setHasDocument(hasCanvasDocument(canvas));
         setHasImage(Boolean(originalImage));
         try {
           setImageThumbnail(
@@ -560,10 +582,17 @@ export function useCanvasCollaboration({
   const documentStateFromRecord = useCallback(
     (document: CanvasDocument): CanvasDocumentState => {
       const value = document.document as CanvasDocumentState;
+      const storedScene = value.scene as Record<string, unknown> | undefined;
+      const nestedScene = storedScene?.scene;
+      const scene = Array.isArray(storedScene?.objects)
+        ? storedScene
+        : nestedScene && typeof nestedScene === "object"
+          ? nestedScene as Record<string, unknown>
+          : storedScene ?? {};
       return {
         width: Number(value.width) || 1200,
         height: Number(value.height) || 800,
-        scene: value.scene,
+        scene,
         originalImageObjectId: value.originalImageObjectId,
         tombstones: Array.isArray(value.tombstones) ? value.tombstones : [],
       };
@@ -906,6 +935,161 @@ export function useCanvasCollaboration({
     },
     [createDocument, setNotice],
   );
+
+
+    const createPageDocument = useCallback(
+    async (
+      name: string,
+      width: number,
+      height: number,
+      seed?: { scene: Record<string, unknown>; file?: File; originalImageObjectId?: string },
+      options?: { newWorkspace?: boolean },
+    ) => {
+      const id = crypto.randomUUID();
+      const hasBaseImage = Boolean(
+        seed && readSceneObjects(seed.scene).some((object) => object.isBaseImage === true),
+      );
+      const originalImageObjectId = hasBaseImage
+        ? seed?.originalImageObjectId || crypto.randomUUID()
+        : "";
+      const scene: any = seed?.scene ?? { version: "6.9.0", objects: [] };
+        // ? preparePageDocumentScene(seed.scene, originalImageObjectId)
+      if (Array.isArray(scene?.objects)) {
+        scene.objects = await Promise.all(
+          readSceneObjects(scene).map(async (object: any) => {
+            const objectId = object.collabId;
+            if (typeof objectId !== "string" || objectId === originalImageObjectId)
+              return object;
+            return externalizeObject(object, objectId, id);
+          }),
+        );
+      }
+      const created = seed?.file
+        ? await createCanvasDocument({
+            id,
+            workspaceId: options?.newWorkspace ? undefined : workspaceIdRef.current || undefined,
+            file: seed.file,
+            name,
+            scene,
+            width,
+            height,
+            originalImageObjectId,
+            originalImageIsModified: false,
+          })
+        : await createBlankCanvasDocument({
+            id,
+          workspaceId: options?.newWorkspace ? undefined : workspaceIdRef.current || undefined,
+            name,
+            width,
+            height,
+            document: {
+              width,
+              height,
+              scene,
+              originalImageObjectId,
+              tombstones: [],
+            },
+          });
+      workspaceIdRef.current = created.workspace_id;
+      writeCurrentWorkspaceId(created.workspace_id);
+      setLibraryItems((items) => [
+        {
+          id: created.id,
+          workspace_id: created.workspace_id,
+          name: created.name,
+          storage_path: created.storage_path,
+          storage_bucket: created.storage_bucket,
+          updated_at: created.updated_at,
+          imageUrl: "",
+        },
+        ...items.filter((item) => item.id !== created.id),
+      ]);
+      if (socket.connected) {
+        // publishWorkspacePageAdded(socket, {
+        //   workspaceId: created.workspace_id,
+        //   documentId: created.id,
+        //   name: created.name,
+        //   imageUrl: created.storage_path
+        //     ? getCanvasAssetUrl(created.storage_path, created.storage_bucket)
+        //     : "",
+        //   clientId,
+        // });
+      }
+      void refreshLibrary(true);
+      return created;
+    },
+    [clientId, externalizeObject, refreshLibrary, socket],
+  );
+
+  const createNewWorkspaceFromCanvas = useCallback(async (
+    name: string,
+    width: number,
+    height: number,
+  ) => {
+    const canvas = canvasRef.current;
+    if (!canvas) throw new Error("The canvas is not ready.");
+    const scene = structuredClone(
+      canvas.toObject(["collabId", "collabUpdatedAt", "collabUpdatedBy"]),
+    ) as Record<string, unknown>;
+    if (!isSupabaseConfigured) {
+      setProjectName(name);
+      setSaveStatus("local");
+      return null;
+    }
+    setProjectName(name);
+    try {
+      const created = await createPageDocument(name, width, height, {
+        scene,
+      }, { newWorkspace: true });
+      await openDocument(created.id);
+      setSaveStatus("saved");
+      return created;
+    } catch (error) {
+      setSaveStatus("local");
+      setNotice(error instanceof Error
+        ? `Canvas is ready locally, but cloud workspace creation failed: ${error.message}`
+        : 'Canvas is ready locally, but cloud workspace creation failed.')
+      return null;
+    }
+  }, [canvasRef, createPageDocument, openDocument, setNotice, setProjectName]);
+
+  const createBlankWorkspace = useCallback(async (width: number, height: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) throw new Error("The canvas is not ready.");
+    await prepareForImageUpload();
+    suppressHistoryRef.current = true;
+    try {
+      canvas.clear();
+      canvas.setDimensions({ width, height });
+      canvas.backgroundColor = "#ffffff";
+      imageObjectRef.current = null;
+      imageSourceRef.current = "";
+      setDimensions({ width, height });
+      setHasImage(false);
+      setHasDocument(true);
+      setImageThumbnail("");
+      syncObjects();
+      initializeHistory(canvas);
+      userEditedBeforeDraftLoadRef.current = true;
+    } finally {
+      suppressHistoryRef.current = false;
+    }
+    return createNewWorkspaceFromCanvas("Untitled", width, height);
+  }, [
+    canvasRef,
+    createNewWorkspaceFromCanvas,
+    imageObjectRef,
+    imageSourceRef,
+    initializeHistory,
+    prepareForImageUpload,
+    setDimensions,
+    setHasDocument,
+    setHasImage,
+    setImageThumbnail,
+    suppressHistoryRef,
+    syncObjects,
+    userEditedBeforeDraftLoadRef,
+  ]);
 
   const createSharedCopy = useCallback(async () => {
     if (documentIdRef.current && !storageOnlySessionRef.current) return;
@@ -1463,6 +1647,8 @@ export function useCanvasCollaboration({
     closeWorkspace: () => setWorkspaceOpen(false),
     enabled: isSupabaseConfigured,
     openDocument,
+    createNewWorkspaceFromCanvas,
+    createBlankWorkspace,
     createFromUpload,
     createSharedCopy,
     flushPendingSave,

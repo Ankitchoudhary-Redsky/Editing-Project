@@ -132,7 +132,7 @@
   min-width: 0;
   min-height: 0;
   overflow-x: hidden;
-  overflow-y: auto;
+  overflow: visible;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
@@ -198,9 +198,50 @@
 .canvas-surface canvas.upper-canvas {
   touch-action: none;
 }
+.active-page-toolbar {
+  position: absolute;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px;
+  border: 1px solid #e1e6e2;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 7px 20px rgba(34, 45, 39, .16), 0 1px 3px rgba(34, 45, 39, .1);
+  transform-origin: right bottom;
+}
+.active-page-toolbar button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: #64736a;
+  background: transparent;
+  cursor: pointer;
+}
+.active-page-toolbar button:hover:not(:disabled) {
+  color: #2f7355;
+  background: #edf6ef;
+}
+.active-page-toolbar button.active-page-delete:hover:not(:disabled) {
+  color: #b74943;
+  background: #fff0ef;
+}
+.active-page-toolbar button:disabled {
+  cursor: not-allowed;
+  opacity: .42;
+}
+.active-page-toolbar button:focus-visible {
+  outline: 2px solid #32745d;
+  outline-offset: 2px;
+}
 .floating-object-toolbar {
   position: absolute;
-  z-index: 7;
+  z-index: 2147483646;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1017,7 +1058,7 @@
   place-items: center;
   border-radius: 6px;
   color: #fff;
-  background: #34745d;
+  
 }
 .upload-brand-name {
   color: #263b30;

@@ -1,5 +1,5 @@
 import {
-  ArrowRight, BookmarkPlus,
+  ArrowRight,
   ChevronDown,
   Download,
   Eye,
@@ -12,7 +12,6 @@ import {
   X,
 } from "lucide-react";
 import { useEditor } from "../EditorContext";
-import { useTemplateFeature } from '../../templates/components/TemplateFeatureContext'
 import img1 from "../../../assets/logo.png";
 import { Image as ImageIcon, Video } from "lucide-react";
 import { editorToolCategories, shapeNames, videoTools } from "../model/constants";
@@ -59,7 +58,6 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
           : collaboration.documentId
             ? "Saved to cloud"
             : "Local only";
-  const { setSaveDialogOpen } = useTemplateFeature()
     const normalizedSearch = featureSearch.trim().toLowerCase()
   const baseFeatureMatches = editorMode.active === "image"
     ? editorToolCategories.flatMap((category) =>
@@ -300,7 +298,6 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
             <Users size={15} /> {collaboration.activeUsers}
           </span>
         )}
-        <button className="save-templatebtn" onClick={() => setSaveDialogOpen(true)} disabled={!canvas.hasDocument} title="Save template" aria-label="Save template"><BookmarkPlus size={16} /> Save template</button>
         <button
           className="icon-button"
           title="Undo"

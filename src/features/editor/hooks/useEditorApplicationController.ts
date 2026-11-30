@@ -63,14 +63,14 @@ export function useEditorApplicationController({
   });
 
   const loadTemplateIntoEditor = useCallback(
-    async (template: EditorTemplate): Promise<void> => {
+    async (template: EditorTemplate, options: { nativeSize?: boolean } = {}): Promise<void> => {
       const canvas = canvasRef.current
       if (!canvas) {
         throw new Error('The editor canvas is not ready yet.')
       }
       cropObjectRef.current = null
       cropOriginalSnapshotRef.current = null
-      const loaded = await loadTemplate(canvas, template)
+      const loaded = await loadTemplate(canvas, template, options)
       if (!loaded) {
         throw new Error('The template could not be loaded.')
       }
@@ -90,6 +90,7 @@ export function useEditorApplicationController({
         width: canvas.getWidth(),
         height: canvas.getHeight(),
       })
+      console.log('Template loaded into editor:', template)
 
       ui.setCropActive(false)
       ui.setCropRotation(0)

@@ -1,15 +1,33 @@
 import { useRef, useState, type DragEvent } from "react";
 import {
   Check,
+  AtSign,
+  BriefcaseBusiness,
+  Camera,
+  CirclePlay,
   FolderOpen,
   ImagePlus,
   LoaderCircle,
+  MessageCircle,
+  RectangleHorizontal,
+  RectangleVertical,
   RefreshCw,
   Search,
   Upload,
+  UsersRound,
   X,
 } from "lucide-react";
 import type { CanvasLibraryItem } from "../collaboration/canvasDocumentService";
+import {
+  SOCIAL_CANVAS_PRESETS,
+  SOCIAL_PLATFORMS,
+  SOCIAL_PRESET_CATEGORIES,
+  type SocialCanvasPreset,
+  type SocialPlatformId,
+} from "../model/socialCanvasPresets";
+import img1 from "../../../assets/logo.png";
+import { useTemplateFeature } from "../../templates";
+import { TemplatePreview } from "../../templates/components/TemplatePreview";
 
 type UploadLandingProps = {
   restoring: boolean;
@@ -24,8 +42,9 @@ type UploadLandingProps = {
   libraryError: string;
   onRefreshLibrary: (force?: boolean) => void;
   onOpenDocument: (documentId: string) => void;
+  onCreateBlankCanvas: (width: number, height: number) => Promise<unknown>;
   openingDocumentId: string;
-  initialView?: "upload" | "workspace";
+  initialView?: "upload" | "new" | "workspace";
   workspaceOnly?: boolean;
   onClose?: () => void;
 };
@@ -40,8 +59,9 @@ export function UploadLanding({
   libraryError,
   onRefreshLibrary,
   onOpenDocument,
+  onCreateBlankCanvas,
   openingDocumentId,
-  initialView = "upload",
+  initialView = "new",
   workspaceOnly = false,
   onClose,
 }: UploadLandingProps) {
@@ -50,8 +70,62 @@ export function UploadLanding({
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
-  const [view, setView] = useState<"upload" | "workspace">(initialView);
+  const [view, setView] = useState<"upload" | "new" | "workspace">(initialView);
   const [search, setSearch] = useState("");
+  const [orientation, setOrientation] = useState<"landscape" | "portrait">("landscape");
+  const [creatingCanvas, setCreatingCanvas] = useState(false);
+  const [templateError, setTemplateError] = useState("");
+  const [selectedPlatform, setSelectedPlatform] = useState<SocialPlatformId | null>(null);
+  const [presetSearch, setPresetSearch] = useState("");
+  const [customWidth, setCustomWidth] = useState("1200");
+  const [customHeight, setCustomHeight] = useState("800");
+  const [customUnit, setCustomUnit] = useState<"px" | "in" | "cm">("px");
+  const [visibleTemplateCount, setVisibleTemplateCount] = useState(10);
+  const { templates, loading: templatesLoading, applyTemplateToNewCanvas, busy: templateBusy } = useTemplateFeature();
+
+  const platformIcon = {
+    message: MessageCircle,
+    camera: Camera,
+    play: CirclePlay,
+    at: AtSign,
+    users: UsersRound,
+    briefcase: BriefcaseBusiness,
+  };
+
+  const createCanvas = async (width: number, height: number) => {
+    setSelectedPlatform(null);
+    setCreatingCanvas(true);
+    setError("");
+    try {
+      await onCreateBlankCanvas(width, height);
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : "The blank canvas could not be created.");
+    } finally {
+      setCreatingCanvas(false);
+    }
+  };
+
+  const filteredPresets = selectedPlatform
+    ? SOCIAL_CANVAS_PRESETS.filter((item) => item.platformId === selectedPlatform
+      && `${item.name} ${item.category}`.toLowerCase().includes(presetSearch.trim().toLowerCase()))
+    : [];
+
+  const customDimensions = (value: string) => {
+    const number = Number(value);
+    const multiplier = customUnit === "in" ? 96 : customUnit === "cm" ? 96 / 2.54 : 1;
+    return Math.round(number * multiplier);
+  };
+  const customWidthPx = customDimensions(customWidth);
+  const customHeightPx = customDimensions(customHeight);
+  const customSizeValid = Number.isFinite(customWidthPx) && Number.isFinite(customHeightPx)
+    && customWidthPx >= 1 && customHeightPx >= 1
+    && customWidthPx <= 8192 && customHeightPx <= 8192
+    && customWidthPx * customHeightPx <= 40_000_000;
+
+  const createPresetCanvas = (item: SocialCanvasPreset) => {
+    void createCanvas(item.width, item.height);
+  };
+
 
   const matchingItems = libraryItems.filter((item) =>
     `${item.name} ${item.storage_path}`
@@ -97,10 +171,10 @@ export function UploadLanding({
   return (
     <section className="upload-landing" aria-label="Start editing">
       <header className="upload-landing-header">
-        <span className="upload-brand-mark">
-          <ImagePlus size={18} />
-        </span>
-        <span className="upload-brand-name">estudio</span>
+        <div className="upload-brand-mark">
+                  <img src={img1} alt="Logo" width="35" height="35" />
+                </div>
+        <span className="brand-name">e<span>studio</span></span>
         <span className="upload-local-label">LOCAL IMAGE EDITOR</span>
         {onClose && (
           <button
@@ -124,6 +198,18 @@ export function UploadLanding({
               onClick={() => setView("upload")}
             >
               <Upload size={15} /> Upload
+            </button>
+            <button
+              type="button"
+              className={view === "new" ? "active" : ""}
+              aria-pressed={view === "new"}
+              onClick={() => {
+                setError("");
+                setTemplateError("");
+                setView("new");
+              }}
+            >
+              <ImagePlus size={15} /> New canvas
             </button>
             <button
               type="button"
@@ -249,6 +335,196 @@ export function UploadLanding({
               <span>UP TO 30 MB</span>
             </div>
           </div>
+        ) : !workspaceOnly && view === "new" ? (
+          <section className="new-canvas-picker" aria-label="Create a new canvas">
+            <header className="new-canvas-heading">
+              <div>
+                <span className="upload-eyebrow">A fresh start</span>
+                <h1>Choose a canvas</h1>
+                <p>Start with a blank page or an editable template.</p>
+              </div>
+            </header>
+
+            <section className="blank-canvas-option" aria-labelledby="blank-canvas-title">
+              <div className="blank-canvas-copy">
+                <div className="blank-canvas-icon" aria-hidden="true">
+                  {orientation === "landscape"
+                    ? <RectangleHorizontal size={23} />
+                    : <RectangleVertical size={23} />}
+                </div>
+                <div>
+                  <h2 id="blank-canvas-title">Blank canvas</h2>
+                  <p>{orientation === "landscape" ? "1200 × 800 · Landscape" : "800 × 1200 · Portrait"}</p>
+                </div>
+              </div>
+              <div className="orientation-control" role="group" aria-label="Blank canvas orientation">
+                <button
+                  type="button"
+                  className={orientation === "landscape" ? "active" : ""}
+                  aria-pressed={orientation === "landscape"}
+                  onClick={() => setOrientation("landscape")}
+                  title="Landscape canvas"
+                ><RectangleHorizontal size={16} /><span>Landscape</span></button>
+                <button
+                  type="button"
+                  className={orientation === "portrait" ? "active" : ""}
+                  aria-pressed={orientation === "portrait"}
+                  onClick={() => setOrientation("portrait")}
+                  title="Portrait canvas"
+                ><RectangleVertical size={16} /><span>Portrait</span></button>
+              </div>
+              <button
+                type="button"
+                className="blank-canvas-create"
+                disabled={creatingCanvas}
+                onClick={() => {
+                  const dimensions = orientation === "landscape"
+                    ? { width: 1200, height: 800 }
+                    : { width: 800, height: 1200 };
+                  void createCanvas(dimensions.width, dimensions.height);
+                }}
+              >
+                {creatingCanvas ? <LoaderCircle size={16} className="upload-spinner" /> : <ImagePlus size={16} />}
+                Create blank canvas
+              </button>
+            </section>
+
+            <section className="social-presets-section" aria-labelledby="social-presets-title">
+              <div className="social-presets-heading">
+                <div>
+                  <span className="upload-eyebrow">Sized for your next post</span>
+                  <h2 id="social-presets-title">Social media</h2>
+                </div>
+              </div>
+              <div className="social-platform-grid">
+                {SOCIAL_PLATFORMS.map((platform) => {
+                  const Icon = platformIcon[platform.icon];
+                  return (
+                    <button
+                      type="button"
+                      key={platform.id}
+                      className={`social-platform-card social-platform-${platform.id}`}
+                      onClick={() => {
+                        setPresetSearch("");
+                        setSelectedPlatform(platform.id);
+                      }}
+                      aria-label={`Browse ${platform.name} canvas presets`}
+                    >
+                      <span className="social-platform-orb"><Icon size={22} strokeWidth={1.8} /></span>
+                      <strong>{platform.name}</strong>
+                      <small>{platform.description}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {error && <p className="workspace-library-warning" role="alert">{error}</p>}
+
+            {selectedPlatform && (() => {
+              const platform = SOCIAL_PLATFORMS.find((item) => item.id === selectedPlatform);
+              if (!platform) return null;
+              const Icon = platformIcon[platform.icon];
+              return (
+                <div className="social-preset-backdrop" role="presentation" onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setSelectedPlatform(null);
+                }}>
+                  <section className="social-preset-dialog" role="dialog" aria-modal="true" aria-labelledby="social-preset-title">
+                    <header className="social-preset-dialog-header">
+                      <div className={`social-platform-orb social-platform-orb-${platform.id}`}><Icon size={21} /></div>
+                      <div><span className="upload-eyebrow">Canvas presets</span><h2 id="social-preset-title">{platform.name}</h2></div>
+                      <button type="button" className="social-preset-close" onClick={() => setSelectedPlatform(null)} aria-label="Close presets"><X size={19} /></button>
+                    </header>
+                    <label className="social-preset-search">
+                      <Search size={16} />
+                      <input autoFocus value={presetSearch} onChange={(event) => setPresetSearch(event.target.value)} placeholder="Search canvas types" aria-label="Search canvas presets" />
+                    </label>
+                    <div className="social-preset-content">
+                      {SOCIAL_PRESET_CATEGORIES.map((category) => {
+                        const items = filteredPresets.filter((item) => item.category === category);
+                        if (!items.length) return null;
+                        return (
+                          <section className="social-preset-category" key={category}>
+                            <h3>{category}</h3>
+                            <div className="social-preset-grid">
+                              {items.map((item) => (
+                                <button type="button" className="social-preset-card" key={item.id} disabled={creatingCanvas} onClick={() => createPresetCanvas(item)} title={`Create ${item.name}, ${item.width} by ${item.height} pixels`}>
+                                  <span className="social-preset-preview-wrap">
+                                    <span className="social-preset-preview" style={{ aspectRatio: `${item.width} / ${item.height}` }}>
+                                      {item.safeArea && <span className="social-preset-safe-area" style={{ width: `${item.safeArea.width / item.width * 100}%`, height: `${item.safeArea.height / item.height * 100}%` }} />}
+                                    </span>
+                                  </span>
+                                  <span className="social-preset-card-copy">
+                                    <strong>{item.name}</strong>
+                                    <span>{item.width} × {item.height} px <i>·</i> {item.aspectRatio}</span>
+                                    <small>{item.specification === "official-guidance" ? "Platform guidance" : "Recommended size"}</small>
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </section>
+                        );
+                      })}
+                      {filteredPresets.length === 0 && <p className="social-preset-empty">No presets match “{presetSearch}”.</p>}
+                      {selectedPlatform === "youtube" && filteredPresets.some((item) => item.safeArea) && (
+                        <p className="social-safe-area-note">YouTube banner preview marks the central 1546 × 423 px safe area that remains visible across devices.</p>
+                      )}
+                      <section className="social-custom-size">
+                        <div><h3>Custom size</h3><p>Set an exact canvas size in pixels, inches, or centimeters.</p></div>
+                        <div className="social-custom-controls">
+                          <label>Width<input type="number" min="1" max={customUnit === "px" ? 8192 : 8192 / (customUnit === "in" ? 96 : 96 / 2.54)} value={customWidth} onChange={(event) => setCustomWidth(event.target.value)} /></label>
+                          <label>Height<input type="number" min="1" max={customUnit === "px" ? 8192 : 8192 / (customUnit === "in" ? 96 : 96 / 2.54)} value={customHeight} onChange={(event) => setCustomHeight(event.target.value)} /></label>
+                          <label>Unit<select value={customUnit} onChange={(event) => setCustomUnit(event.target.value as "px" | "in" | "cm")}><option value="px">px</option><option value="in">in</option><option value="cm">cm</option></select></label>
+                          <button type="button" className="blank-canvas-create" disabled={!customSizeValid || creatingCanvas} onClick={() => void createCanvas(customWidthPx, customHeightPx)}><ImagePlus size={16} /> Create canvas</button>
+                        </div>
+                        {!customSizeValid && <p className="social-custom-error" role="alert">Use positive dimensions up to 8,192 px per side and 40 million pixels total.</p>}
+                        <small className="social-custom-conversion">Creates {customWidthPx || 0} × {customHeightPx || 0} px</small>
+                      </section>
+                    </div>
+                  </section>
+                </div>
+              );
+            })()}
+
+            <div className="template-picker-heading">
+              <div><span className="upload-eyebrow">Ready-made starting points</span><h2>Templates</h2></div>
+              {templateBusy && <span role="status"><LoaderCircle size={15} className="upload-spinner" /> Opening</span>}
+            </div>
+            {(templateError || error) && <p className="workspace-library-warning" role="alert">{templateError || error}</p>}
+            {templatesLoading ? (
+              <div className="workspace-library-message" role="status"><LoaderCircle size={20} className="upload-spinner" /><span>Loading templates…</span></div>
+            ) : (
+              <div className="new-template-grid">
+                {templates.slice(0, visibleTemplateCount).map((template) => (
+                  <button
+                    type="button"
+                    key={template.id}
+                    className="new-template-card"
+                    disabled={templateBusy || creatingCanvas}
+                    onClick={() => {
+                      setTemplateError("");
+                      void applyTemplateToNewCanvas(template).then((applied) => {
+                        if (!applied) setTemplateError("This template could not be opened.");
+                      });
+                    }}
+                    title={`Create a new canvas from ${template.name}`}
+                  >
+                    <TemplatePreview template={template} />
+                    <span><strong>{template.name}</strong><small>{template.orientation} · {template.width} × {template.height}</small></span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {!templatesLoading && templates.length > 10 && (
+              <button
+                type="button"
+                className="template-show-more"
+                onClick={() => setVisibleTemplateCount((count) => count >= templates.length ? 10 : Math.min(count + 10, templates.length))}
+              >
+                {visibleTemplateCount >= templates.length ? "See less" : "See more"}
+              </button>
+            )}
+          </section>
         ) : (
           <section
             className="workspace-library"
@@ -321,7 +597,9 @@ export function UploadLanding({
                     title={`Open ${item.name}`}
                   >
                     <span className="workspace-image-preview">
-                      <img src={item.imageUrl} alt="" loading="lazy" />
+                      {item.imageUrl
+                        ? <img src={item.imageUrl} alt="" loading="lazy" />
+                        : <ImagePlus size={24} aria-hidden="true" />}
                       {openingDocumentId === item.id && (
                         <span className="workspace-image-opening">
                           <LoaderCircle size={18} />

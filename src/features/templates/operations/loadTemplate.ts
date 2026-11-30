@@ -9,7 +9,11 @@ import { hydrateTemplateFabricData } from '../services/templateSerializer'
 const loadGeneration = new WeakMap<Canvas, number>()
 const loadQueue = new WeakMap<Canvas, Promise<void>>()
 
-export async function loadTemplate(canvas: Canvas, template: EditorTemplate): Promise<boolean> {
+export async function loadTemplate(
+  canvas: Canvas,
+  template: EditorTemplate,
+  options: { nativeSize?: boolean } = {},
+): Promise<boolean> {
   const generation = (loadGeneration.get(canvas) ?? 0) + 1
   loadGeneration.set(canvas, generation)
   const previousLoad = loadQueue.get(canvas) ?? Promise.resolve()
@@ -33,15 +37,17 @@ export async function loadTemplate(canvas: Canvas, template: EditorTemplate): Pr
 
     try {
       canvas.discardActiveObject()
-      canvas.setDimensions({ width: DEFAULT_PAGE_WIDTH, height: DEFAULT_PAGE_HEIGHT })
+      const targetWidth = options.nativeSize ? fabricData.width : DEFAULT_PAGE_WIDTH
+      const targetHeight = options.nativeSize ? fabricData.height : DEFAULT_PAGE_HEIGHT
+      canvas.setDimensions({ width: targetWidth, height: targetHeight })
       await canvas.loadFromJSON(scene as Parameters<Canvas['loadFromJSON']>[0])
       if (loadGeneration.get(canvas) !== generation) return false
       const scale = Math.min(
-        DEFAULT_PAGE_WIDTH / fabricData.width,
-        DEFAULT_PAGE_HEIGHT / fabricData.height,
+        targetWidth / fabricData.width,
+        targetHeight / fabricData.height,
       )
-      const offsetX = (DEFAULT_PAGE_WIDTH - fabricData.width * scale) / 2
-      const offsetY = (DEFAULT_PAGE_HEIGHT - fabricData.height * scale) / 2
+      const offsetX = (targetWidth - fabricData.width * scale) / 2
+      const offsetY = (targetHeight - fabricData.height * scale) / 2
       canvas.getObjects().forEach((object) => object.setCoords())
       canvas.getObjects().forEach((object) => {
         object.set({

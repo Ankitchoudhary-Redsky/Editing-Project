@@ -15,7 +15,7 @@ import {
   Copy, CopyPlus, Rotate3D, RotateCcw,
   Ellipsis, AlignLeft, AlignCenter, AlignRight, Download, Link2,
   ExternalLink, MessageSquare, Layers3, ChevronRight, Clipboard, ClipboardPaste,
-  Paintbrush as PaintbrushIcon,
+  Paintbrush as PaintbrushIcon, BookmarkPlus,
 } from "lucide-react";
 import { createPortal } from 'react-dom'
 import type { DragEvent, PointerEvent as ReactPointerEvent, ReactNode, Ref } from 'react'
@@ -23,6 +23,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { FabricImage, type FabricObject } from 'fabric'
 import { UploadLanding } from "./UploadLanding";
 import { useEditor } from '../EditorContext'
+import { useTemplateFeature } from '../../templates/components/TemplateFeatureContext'
 import { BACKGROUND_IMAGE_NAME, BASE_IMAGE_PROPERTY, DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH, isDrawingLayerName } from '../model/constants'
 import { objectName } from '../model/objectName'
 import type { CanvasSurfaceProps, DrawingMode } from '../model/types'
@@ -181,6 +182,7 @@ export function EditorWorkspace({
   setCanvasElement,
   setStageElement,
 }: EditorWorkspaceProps & { historyVersion: number }) {
+  const { setSaveDialogOpen } = useTemplateFeature()
   const stageRef = useRef<HTMLDivElement | null>(null)
   const {
     canvas,
@@ -204,12 +206,13 @@ export function EditorWorkspace({
       getSnapshot: getPageSnapshot,
       getPersistedState: getPersistedPageState,
       saveActivePage,
-      deleteFirstPage:removeFirstPage,
       registerActions: registerPageActions,
       order: pageOrder,
       reorder: reorderPages,
     },
   } = useEditor()
+  const { createBlankWorkspace } = collaboration
+
   const viewportRef = useRef<HTMLDivElement>(null);
   const [showFullScreen, setShowFullScreen] = useState(false);
   const [uploadingInitialImage, setUploadingInitialImage] = useState(false);
@@ -229,6 +232,8 @@ export function EditorWorkspace({
   const pasteCountRef = useRef(0)
   const copiedStyleRef = useRef<Record<string, unknown> | null>(null)
   const floatingToolbarRef = useRef<HTMLDivElement | null>(null)
+  const lastToolbarObjectTopRef = useRef<{ selected: FabricObject; top: number } | null>(null)
+  const [toolbarPlacement, setToolbarPlacement] = useState<{ selected: FabricObject; below: boolean } | null>(null)
   const objectMenuRef = useRef<HTMLDivElement | null>(null)
   const objectMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [objectMenuPosition, setObjectMenuPosition] = useState<{
@@ -239,6 +244,7 @@ export function EditorWorkspace({
   } | null>(null)
   const nextPageIdRef = useRef(2)
   const pageUploadInputsRef = useRef(new Map<number, HTMLInputElement>())
+  const firstPageUploadInputRef = useRef<HTMLInputElement | null>(null)
   const thumbnailElementsRef = useRef(new Map<number | null, HTMLElement>())
   const pageUploadVersionsRef = useRef(new Map<number, number>())
   const pageObjectUrlsRef = useRef(new Set<string>())
@@ -368,9 +374,7 @@ export function EditorWorkspace({
   const selectedBounds = canvas.selected?.getBoundingRect()
   const selectedIsBaseImage = canvas.selected?.get(BASE_IMAGE_PROPERTY) === true
   const toolbarScale = Math.max(0.001, canvas.fitScale * canvas.zoom)
-  const toolbarGap = 16 / toolbarScale
-  const toolbarAtBottom = !selectedIsBaseImage && Boolean(selectedBounds && selectedBounds.top < 64 / toolbarScale)
-  const toolbarVerticalAnchor = toolbarAtBottom ? '0' : '-100%'
+  const toolbarBelow = toolbarPlacement?.selected === canvas.selected && toolbarPlacement.below
   useEffect(() => {
     setObjectMenuOpen(false)
     setObjectAlignMenuOpen(false)
@@ -378,6 +382,52 @@ export function EditorWorkspace({
     setCommentDialogOpen(false)
     setLinkDialogOpen(false)
   }, [canvas.selected])
+
+  useEffect(() => {
+    const selected = canvas.selected
+    if (!fabricCanvas || !selected) {
+      lastToolbarObjectTopRef.current = null
+      return
+    }
+
+    lastToolbarObjectTopRef.current = { selected, top: selected.getBoundingRect().top }
+    const updateToolbarDuringMove = () => {
+      const bounds = selected.getBoundingRect()
+      const previous = lastToolbarObjectTopRef.current
+      if (!previous || previous.selected !== selected || bounds.top === previous.top) return
+
+      const below = bounds.top < previous.top
+      setToolbarPlacement((current) =>
+        current?.selected === selected && current.below === below
+          ? current
+          : { selected, below },
+      )
+
+      const toolbar = floatingToolbarRef.current
+      if (toolbar) {
+        const scale = Math.max(0.001, canvas.fitScale * canvas.zoom)
+        const toolbarWidth = (toolbar.offsetWidth || 180) / scale
+        const toolbarMargin = 8 / scale
+        const rawLeft = bounds.left + bounds.width - (selected.get(BASE_IMAGE_PROPERTY) === true ? 29 : 2) / scale
+        const minLeft = toolbarWidth + toolbarMargin
+        const maxLeft = canvas.dimensions.width - toolbarMargin
+        const left = Math.max(Math.min(rawLeft, maxLeft), Math.min(minLeft, maxLeft))
+        const top = below
+          ? bounds.top + bounds.height + 16 / scale
+          : bounds.top - 6 / scale
+
+        toolbar.style.left = `${left}px`
+        toolbar.style.top = `${top}px`
+        toolbar.style.transform = `translate(-100%, ${below ? '0' : '-100%'}) scale(${1 / scale})`
+        toolbar.classList.toggle('toolbar-below', below)
+      }
+
+      lastToolbarObjectTopRef.current = { selected, top: bounds.top }
+    }
+
+    fabricCanvas.on('object:moving', updateToolbarDuringMove)
+    return () => fabricCanvas.off('object:moving', updateToolbarDuringMove)
+  }, [canvas.dimensions.width, canvas.fitScale, canvas.selected, canvas.zoom, fabricCanvas])
 
   useEffect(() => {
     if (!objectMenuOpen) return
@@ -418,16 +468,19 @@ export function EditorWorkspace({
       const gap = 6
       const menuWidth = menuBounds.width || 220
       const menuHeight = menu.scrollHeight
-      const availableBelow = viewportHeight - triggerBounds.bottom - gap - margin
+      const anchorRight = triggerBounds.right
       const availableAbove = triggerBounds.top - gap - margin
-      const opensAbove = availableBelow < menuHeight && availableAbove > availableBelow
-      const availableHeight = Math.max(80, Math.min(menuHeight, opensAbove ? availableAbove : availableBelow))
-      let top = opensAbove ? triggerBounds.top - availableHeight - gap : triggerBounds.bottom + gap
+      const availableBelow = viewportHeight - triggerBounds.bottom - gap - margin
+      const opensAbove = availableAbove >= menuHeight || availableAbove >= availableBelow
+      const availableSpace = opensAbove ? availableAbove : availableBelow
+      const availableHeight = Math.min(menuHeight, Math.max(80, availableSpace))
+      let top = opensAbove
+        ? triggerBounds.top - menuHeight - gap
+        : triggerBounds.bottom + gap
       top = Math.max(margin, Math.min(top, viewportHeight - availableHeight - margin))
-      const spaceRight = viewportWidth - triggerBounds.right - margin
-      const spaceLeft = triggerBounds.left - margin
-      const opensLeft = spaceRight < menuWidth + gap && spaceLeft > spaceRight
-      let left = opensLeft ? triggerBounds.left - menuWidth - gap : triggerBounds.right + gap
+      const preferredLeft = anchorRight - menuWidth
+      const opensLeft = preferredLeft < margin
+      let left = opensLeft ? triggerBounds.left - menuWidth - gap : preferredLeft
       left = Math.max(margin, Math.min(left, viewportWidth - menuWidth - margin))
       const remainingRight = viewportWidth - (left + menuWidth) - margin
       const remainingLeft = left - margin
@@ -887,8 +940,8 @@ export function EditorWorkspace({
     pendingPageSelectRef.current = pageId
     setAddedPages((pages) => [...pages, {
       id: pageId,
-      width: DEFAULT_PAGE_WIDTH,
-      height: DEFAULT_PAGE_HEIGHT,
+      width: canvas.dimensions.width,
+      height: canvas.dimensions.height,
     }])
   }
 
@@ -970,7 +1023,7 @@ export function EditorWorkspace({
         void (async () => {
           try {
             await activatePage(pageId)
-            await tools.uploadFile(file)
+            await tools.uploadFile(file, undefined, { replaceExisting: true })
             await new Promise<void>((resolve) => {
               requestAnimationFrame(() => resolve())
             })
@@ -1191,10 +1244,29 @@ export function EditorWorkspace({
   }, [activePageId, addedPages, activatePage, setAddedPages])
 
   const handleDeleteFirstPage = async () => {
-    if (await removeFirstPage()) return
+    setAddedPages([])
+    pageUploadInputsRef.current.clear()
+    thumbnailElementsRef.current.clear()
+    pageObjectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
+    pageObjectUrlsRef.current.clear()
     await activatePage(null)
     tools.deleteImage()
   }
+
+  const replaceActivePageImage = () => {
+    if (activePageId === null) {
+      firstPageUploadInputRef.current?.click()
+      return
+    }
+    pageUploadInputsRef.current.get(activePageId)?.click()
+  }
+
+  const deleteActivePage = () => {
+    if (activePageId === null) void handleDeleteFirstPage()
+    else deletePage(activePageId)
+  }
+
+  const canDeleteActivePage = true
  
   const orderedPageIds = [
     ...pageOrder.filter((pageId) => pageId === null || addedPages.some((page) => page.id === pageId)),
@@ -1212,17 +1284,17 @@ export function EditorWorkspace({
   
   const toolbarPosition = selectedBounds ? (() => {
     const toolbarWidth = (floatingToolbarRef.current?.offsetWidth ?? 180) / toolbarScale;
-    const toolbarHeight = (floatingToolbarRef.current?.offsetHeight ?? 40) / toolbarScale;
     const toolbarMargin = 8 / toolbarScale;
-    const rawToolbarLeft = selectedIsBaseImage ? selectedBounds.left + selectedBounds.width - 35 / toolbarScale : selectedBounds.left + selectedBounds.width - 8 / toolbarScale;
+    const rawToolbarLeft = selectedIsBaseImage
+      ? selectedBounds.left + selectedBounds.width - 29 / toolbarScale
+      : selectedBounds.left + selectedBounds.width - 2 / toolbarScale;
     const minToolbarLeft = toolbarWidth + toolbarMargin;
     const maxToolbarLeft = canvas.dimensions.width - toolbarMargin;
     const toolbarLeft = Math.max(Math.min(rawToolbarLeft, maxToolbarLeft), Math.min(minToolbarLeft, maxToolbarLeft));
-    const rawToolbarTop = selectedIsBaseImage ? selectedBounds.top - 8 / toolbarScale : toolbarAtBottom ? selectedBounds.top + toolbarGap : selectedBounds.top - toolbarGap;
-    const rawVisibleTop = toolbarAtBottom ? rawToolbarTop : rawToolbarTop - toolbarHeight;
-    const maxVisibleTop = canvas.dimensions.height - toolbarHeight - toolbarMargin;
-    const visibleTop = Math.max(Math.min(rawVisibleTop, maxVisibleTop), toolbarMargin);
-    const toolbarTop = toolbarAtBottom ? visibleTop : visibleTop + toolbarHeight;
+    const rawToolbarTop = toolbarBelow
+      ? selectedBounds.top + selectedBounds.height + 16 / toolbarScale
+      : selectedBounds.top - 6 / toolbarScale;
+    const toolbarTop = rawToolbarTop;
     return { left: toolbarLeft, top: toolbarTop };
   })() : null;
 
@@ -1262,6 +1334,42 @@ export function EditorWorkspace({
                 ? void handleFirstPageDrop(event)
                 : void handlePageDrop(event, activePageId)}
             >
+              {canvas.hasDocument && editorMode.active === 'image' && (
+                <>
+                  <div
+                    className="active-page-toolbar"
+                    style={{
+                      top: 0,
+                      right: 0,
+                      transform: `translateY(-100%) scale(${1 / Math.max(0.001, canvas.fitScale * canvas.zoom)})`,
+                    }}
+                    onPointerDown={(event) => event.stopPropagation()}
+                  >
+                    <button type="button" onClick={() => setSaveDialogOpen(true)} disabled={pagesSwitching} aria-label="Save template" title="Save template">
+                      <BookmarkPlus size={18} />
+                    </button>
+                    <button type="button" onClick={addPage} disabled={pagesSwitching} aria-label="Add page" title="Add page">
+                      <CopyPlus size={18} />
+                    </button>
+                    <button type="button" onClick={replaceActivePageImage} disabled={pagesSwitching} aria-label="Replace image on active page" title="Replace image">
+                      <RotateCcw size={17} />
+                    </button>
+                    <button type="button" className="active-page-delete" onClick={deleteActivePage} disabled={pagesSwitching || !canDeleteActivePage} aria-label="Delete active page" title="Delete page">
+                      <Trash2 size={17} />
+                    </button>
+                  </div>
+                  <input
+                    ref={firstPageUploadInputRef}
+                    hidden
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(event) => {
+                      void tools.uploadFile(event.currentTarget.files?.[0], undefined, { replaceExisting: true })
+                      event.currentTarget.value = ''
+                    }}
+                  />
+                </>
+              )}
               {fabricCanvas && selectedThreeDObject && selectedThreeDBounds && (
               <button
                 type="button"
@@ -1281,12 +1389,12 @@ export function EditorWorkspace({
               )}
               {fabricCanvas && canvas.selected && selectedBounds && (
                 <div
-                  className={`floating-object-toolbar${toolbarAtBottom ? ' toolbar-below' : ''}`}
+                  className={`floating-object-toolbar${toolbarBelow ? ' toolbar-below' : ''}`}
                   ref={floatingToolbarRef}
                   style={{
                     left: toolbarPosition?.left ?? 0,
                     top: toolbarPosition?.top ?? 0,
-                    transform: `translate(-100%, ${toolbarVerticalAnchor}) scale(${1 / toolbarScale})`,
+                    transform: `translate(-100%, ${toolbarBelow ? '0' : '-100%'}) scale(${1 / toolbarScale})`,
                   }}
                   onPointerDown={(event) => event.stopPropagation()}
                 >
@@ -1325,14 +1433,14 @@ export function EditorWorkspace({
                       <button role="menuitem" type="button" onClick={() => void shapes.duplicate()}><span><CopyPlus size={17} /> Duplicate</span><kbd>Ctrl+D</kbd></button>
                       <button role="menuitem" type="button" onClick={shapes.delete}><span><Trash2 size={17} /> Delete</span><kbd>Del</kbd></button>
                       <div className="object-context-divider" />
-                      <button role="menuitem" type="button" className="object-context-submenu-trigger" aria-haspopup="menu" aria-expanded={objectLayerMenuOpen} aria-controls="object-layer-submenu" onClick={() => { setObjectAlignMenuOpen(false); setObjectLayerMenuOpen((open) => !open) }}><span><Layers3 size={17} /> Layer</span><ChevronRight size={16} /></button>
+                      <button role="menuitem" type="button" className="object-context-submenu-trigger" aria-haspopup="menu" aria-expanded={objectLayerMenuOpen} aria-controls="object-layer-submenu" onMouseEnter={() => { setObjectAlignMenuOpen(false); setObjectLayerMenuOpen(true) }} onClick={() => { setObjectAlignMenuOpen(false); setObjectLayerMenuOpen((open) => !open) }}><span><Layers3 size={17} /> Layer</span><ChevronRight size={16} /></button>
                       {objectLayerMenuOpen && (
                         <div id="object-layer-submenu" className="object-context-submenu object-layer-submenu" role="menu">
                           <button type="button" onClick={() => shapes.moveLayer(canvas.selected!, 'forward')}>Bring forward</button>
                           <button type="button" onClick={() => shapes.moveLayer(canvas.selected!, 'backward')}>Send backward</button>
                         </div>
                       )}
-                      <button role="menuitem" type="button" className="object-context-submenu-trigger" aria-haspopup="menu" aria-expanded={objectAlignMenuOpen} aria-controls="object-align-submenu" onClick={() => { setObjectLayerMenuOpen(false); setObjectAlignMenuOpen((open) => !open) }}><span><AlignCenter size={17} /> Align to page</span><ChevronRight size={16} /></button>
+                      <button role="menuitem" type="button" className="object-context-submenu-trigger" aria-haspopup="menu" aria-expanded={objectAlignMenuOpen} aria-controls="object-align-submenu" onMouseEnter={() => { setObjectLayerMenuOpen(false); setObjectAlignMenuOpen(true) }} onClick={() => { setObjectLayerMenuOpen(false); setObjectAlignMenuOpen((open) => !open) }}><span><AlignCenter size={17} /> Align to page</span><ChevronRight size={16} /></button>
                       {objectAlignMenuOpen && (
                         <div id="object-align-submenu" className="object-context-submenu object-align-submenu" role="menu">
                           <button type="button" onClick={() => alignSelected('left')}><AlignLeft size={16} /> Align left</button>
@@ -1406,6 +1514,7 @@ export function EditorWorkspace({
                 libraryLoading={collaboration.libraryLoading}
                 libraryError={collaboration.libraryError}
                 onRefreshLibrary={collaboration.refreshLibrary}
+                onCreateBlankCanvas={createBlankWorkspace}
                 onOpenDocument={(documentId) => {
                   void collaboration
                     .openDocument(documentId)
@@ -1439,6 +1548,7 @@ export function EditorWorkspace({
                   libraryLoading={collaboration.libraryLoading}
                   libraryError={collaboration.libraryError}
                   onRefreshLibrary={collaboration.refreshLibrary}
+                  onCreateBlankCanvas={createBlankWorkspace}
                   onOpenDocument={(documentId) => {
                     void collaboration
                       .openDocument(documentId)
@@ -1598,7 +1708,7 @@ export function EditorWorkspace({
                         aria-label={`${page?.imageUrl ? 'Replace' : 'Upload or replace'} image on Page ${pageNumber}`}
                         title={page?.imageUrl ? 'Replace image' : 'Upload or replace image'}
                         onClick={() => isFirstPage
-                          ? void activatePage(null).then(() => tools.openFilePicker())
+                          ? void activatePage(null).then(() => firstPageUploadInputRef.current?.click())
                           : pageUploadInputsRef.current.get(pageId as number)?.click()}
                       >
                         {page?.imageUrl || (isFirstPage && pageOnePreview)
@@ -1614,8 +1724,7 @@ export function EditorWorkspace({
                       >
                         <Copy size={14} />
                       </button>
-                      {(!isFirstPage || pageHasImage(null) || addedPages.length > 0) && (
-                        <button
+                      <button
                           type="button"
                           className="page-thumbnail-action delete-thumbnail-action"
                           aria-label={`Delete Page ${pageNumber}`}
@@ -1624,7 +1733,6 @@ export function EditorWorkspace({
                         >
                           <Trash2 size={14} />
                         </button>
-                      )}
                     </div>
                   </div>
                   {!isFirstPage && <input

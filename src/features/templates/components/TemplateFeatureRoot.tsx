@@ -10,8 +10,13 @@ import { TemplateFeatureContext } from './TemplateFeatureContext'
 import { TemplateExperience } from './TemplateExperience'
 import '../templates.css'
 
-function useTemplateFeatureValue(loadTemplate: (template: EditorTemplate) => Promise<void>) {
+function useTemplateFeatureValue(loadTemplate: (template: EditorTemplate, options?: { nativeSize?: boolean }) => Promise<void>) {
   const editor = useEditor()
+  const {
+    createNewWorkspaceFromCanvas,
+    prepareForImageUpload,
+  } = editor.collaboration
+  const { setName: setProjectName } = editor.project
   const templateState = useTemplates()
   const preferenceState = useUserTemplatePreferences()
   const { refresh, update, duplicate, remove, userTemplates } = templateState
@@ -44,6 +49,27 @@ function useTemplateFeatureValue(loadTemplate: (template: EditorTemplate) => Pro
       setBusy(false)
     }
   }, [editor.canvas.hasDocument, loadTemplate])
+
+  const applyTemplateToNewCanvas = useCallback(async (template: EditorTemplate) => {
+    setBusy(true)
+    setOperationError('')
+    try {
+      const { width, height } = template
+      await prepareForImageUpload()
+      await loadTemplate(template, { nativeSize: true })
+      await createNewWorkspaceFromCanvas(template.name, width, height)
+      setProjectName(template.name)
+      setGalleryOpen(false)
+      setDetailsTemplate(null)
+      return true
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : 'This template could not be loaded.')
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }, [createNewWorkspaceFromCanvas, prepareForImageUpload, setProjectName, loadTemplate])
+
 
   const saveCurrentTemplate = useCallback(async (input: TemplateSaveInput) => {
     const canvas = editor.fabricCanvas
@@ -99,6 +125,7 @@ function useTemplateFeatureValue(loadTemplate: (template: EditorTemplate) => Pro
     detailsTemplate,
     setDetailsTemplate,
     applyTemplate,
+    applyTemplateToNewCanvas,
     saveCurrentTemplate,
     updateCurrentTemplate,
     renameTemplate,
@@ -115,7 +142,7 @@ export function TemplateFeatureRoot({
   loadTemplate,
 }: {
   children: ReactNode
-  loadTemplate: (template: EditorTemplate) => Promise<void>
+  loadTemplate: (template: EditorTemplate, options?: { nativeSize?: boolean }) => Promise<void>
 }) {
   const value = useTemplateFeatureValue(loadTemplate)
   return (

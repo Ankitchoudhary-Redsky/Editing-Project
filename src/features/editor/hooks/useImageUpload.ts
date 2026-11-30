@@ -1,6 +1,5 @@
 import { useRef } from "react";
 import type { UseImageUploadOptions } from "../model/types";
-import { DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH } from "../model/constants";
 import { hasTransparentPixels } from "../operations/removeImageBackground";
 import { fitImageInsideCanvas, loadLocalImage } from "../operations/loadLocalImage";
 
@@ -21,7 +20,6 @@ export function useImageUpload({
   setBackgroundProgress,
   setSelectedFilter,
   setFilterIntensity,
-  setDimensions,
   setHasDocument,
   setImageThumbnail,
   setBrightness,
@@ -42,6 +40,7 @@ export function useImageUpload({
   return async function uploadFile(
     file?: File,
     onProgress?: (progress: number) => void,
+    options?: { replaceExisting?: boolean },
   ): Promise<string | null> {
     if (!file) return null;
     const requestId = ++uploadRequestRef.current;
@@ -73,9 +72,19 @@ export function useImageUpload({
       setBackgroundProgress("");
       const canvas = canvasRef.current;
       if (!canvas) return null;
+      const pageWidth = canvas.getWidth();
+      const pageHeight = canvas.getHeight();
 
       await beforeReplaceCanvas?.();
       if (requestId !== uploadRequestRef.current) return null;
+      if (options?.replaceExisting && imageObjectRef.current) {
+        if (canvas.getActiveObject() === imageObjectRef.current) {
+          canvas.discardActiveObject();
+        }
+        canvas.remove(imageObjectRef.current);
+        imageObjectRef.current = null;
+        imageSourceRef.current = "";
+      }
       const hasExistingCanvasImage = canvas.getObjects().some(
         (object) =>
           object.type === "image" ||
@@ -88,18 +97,14 @@ export function useImageUpload({
       const hasLayout = canvas.getObjects().some((object) =>
         String(object.get("name") ?? "").startsWith("layout-"),
       )
-      if (isFirstImage && !hasLayout) {
+      if (isFirstImage && !hasLayout && !options?.replaceExisting) {
         canvas.clear();
         canvas.set('clipPath', undefined);
         resetTables();
         resetDrawing();
       }
-      canvas.setDimensions({
-        width: DEFAULT_PAGE_WIDTH,
-        height: DEFAULT_PAGE_HEIGHT,
-      });
       canvas.backgroundColor = "rgba(0,0,0,0)";
-      fitImageInsideCanvas(image, DEFAULT_PAGE_WIDTH, DEFAULT_PAGE_HEIGHT);
+      fitImageInsideCanvas(image, pageWidth, pageHeight);
       image.set({
         isBaseImage: becomesBaseImage,
         selectable: true,
@@ -126,7 +131,6 @@ export function useImageUpload({
         filterIntensityRef.current = 100
         setSelectedFilter("original")
         setFilterIntensity(100)
-        setDimensions({ width: DEFAULT_PAGE_WIDTH, height: DEFAULT_PAGE_HEIGHT})
         setImageThumbnail(thumbnail)
         setBrightness(0)
         setContrast(0)

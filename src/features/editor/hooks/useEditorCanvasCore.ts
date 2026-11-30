@@ -5,7 +5,7 @@ import type {
   EditorTool,
   UseEditorCanvasCoreOptions,
 } from "../model/types";
-import { BACKGROUND_IMAGE_NAME, BASE_IMAGE_PROPERTY, isDrawingLayerName, serializeCanvas } from "../model/constants";
+import { BACKGROUND_IMAGE_NAME, BASE_IMAGE_PROPERTY, hasCanvasDocument, isDrawingLayerName, serializeCanvas } from "../model/constants";
 import { useFabricCanvas } from "./useFabricCanvas";
 import { useHistoryRecorder } from "./useHistoryRecorder";
 
@@ -175,7 +175,7 @@ export function useEditorCanvasCore({
     setHasImage(Boolean(image))
     if (!(image instanceof FabricImage)) setImageThumbnail('')
     const visibleObjects = currentObjects.filter((item) => item !== cropObjectRef.current)
-    setHasDocument(visibleObjects.length > 0)
+    setHasDocument(visibleObjects.length > 0 || hasCanvasDocument(canvas))
     const previousObjects = syncedObjectsRef.current
     const activeObject = canvas.getActiveObject()
     if (

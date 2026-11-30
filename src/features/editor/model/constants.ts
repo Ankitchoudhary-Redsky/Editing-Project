@@ -8,7 +8,6 @@ import {
   Video,
   Scissors,
   Layers3,
-  Library,
   PanelsTopLeft,
   ChartNoAxesColumnIncreasing,
   Moon,
@@ -32,6 +31,15 @@ export const BACKGROUND_IMAGE_NAME = "__pixel_studio_background_image__";
 export const BASE_IMAGE_PROPERTY = 'isBaseImage'
 export const DEFAULT_PAGE_WIDTH = 1200
 export const DEFAULT_PAGE_HEIGHT = 800
+
+export function hasCanvasDocument(canvas: Canvas) {
+  if (canvas.getObjects().length > 0) return true
+  const background = typeof canvas.backgroundColor === 'string'
+    ? canvas.backgroundColor.trim().toLowerCase()
+    : ''
+  return Boolean(background && background !== 'transparent' && background !== 'rgba(0,0,0,0)')
+}
+
 export const DRAWING_LAYER_NAME = '__pixel_studio_drawing_layer__'
 export const LAYER_DISPLAY_NAME_PROPERTY = 'layerDisplayName'
 FabricObject.customProperties = Array.from(new Set([...FabricObject.customProperties, 'comment', 'comments']))
@@ -56,8 +64,7 @@ export const editorToolCategories: {
   defaultTool: EditorTool;
   tools: { id: EditorTool; label: string }[];
 }[] = [
-  { id: 'upload', label: 'Upload', icon: Upload, defaultTool: 'upload', tools: [{ id: 'upload', label: 'Images' }] },
-  { id: 'library', label: 'Library', icon: Library, defaultTool: 'library', tools: [{ id: 'library', label: 'Uploads' }, { id: 'templates', label: 'Templates' }] },
+  { id: 'upload', label: 'Upload', icon: Upload, defaultTool: 'upload', tools: [{ id: 'upload', label: 'Images' }, { id: 'library', label: 'Uploads' }, { id: 'templates', label: 'Templates' }] },
   { id: 'transform', label: 'Transform', icon: MousePointer2, defaultTool: 'crop', tools: [{ id: 'crop', label: 'Crop' }, { id: 'resize', label: 'Resize' }] },
   { id: 'adjust', label: 'Adjust', icon: SlidersHorizontal, defaultTool: 'adjust', tools: [{ id: 'adjust', label: 'Adjustments' }] },
   { id: 'effects', label: 'Effects', icon: WandSparkles, defaultTool: 'filters', tools: [{ id: 'filters', label: 'Filters' }, { id: 'background', label: 'Background' }] },

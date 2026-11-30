@@ -1,7 +1,7 @@
 export const editorHeadings = {
   toolPanels: {
     upload: 'Upload',
-    library: 'Library',
+    library: 'Uploads',
     templates: 'Templates',
     select: 'Select',
     crop: 'Crop',

@@ -15,13 +15,9 @@ export function getSupabaseClient() {
       "Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable shared documents.",
     );
   }
-  console.log("Supabase client created with URL:", supabaseUrl);
-  console.log("Supabase client created with Anon Key:", supabaseAnonKey);
   if (!client) {
-    console.log("Creating new Supabase client instance...");
     client = createClient(supabaseUrl, supabaseAnonKey);
   }
 
-  console.log("Supabase client instance:", client);
   return client;
 }
