@@ -34,20 +34,6 @@ export function getCanvasAssetUrl(
   return data.publicUrl;
 }
 
-export async function getCanvasAssetSignedUrl(
-  storagePath: string,
-  storageBucket = CANVAS_STORAGE_BUCKET,
-) {
-  if (!storagePath.trim()) return "";
-  const supabase = getSupabaseClient();
-  const { data, error } = await supabase.storage
-    .from(storageBucket)
-    .createSignedUrl(storagePath, 3600);
-
-  if (error) throw error;
-  return data.signedUrl;
-}
-
 export async function uploadCanvasAsset(
   documentId: string,
   blob: Blob,
