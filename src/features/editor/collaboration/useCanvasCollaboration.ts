@@ -19,7 +19,11 @@ import {
   type CanvasDocumentState,
   type CanvasLibraryItem,
 } from "./canvasDocumentService";
-import { getCanvasAssetUrl, uploadCanvasAsset } from "./canvasStorageService";
+import {
+  getCanvasAssetSignedUrl,
+  getCanvasAssetUrl,
+  uploadCanvasAsset,
+} from "./canvasStorageService";
 import {
   joinDocumentRoom,
   leaveDocumentRoom,
@@ -667,9 +671,21 @@ export function useCanvasCollaboration({
       const canvas = canvasRef.current;
       if (!canvas) throw new Error("The canvas is not ready.");
       await flushPendingSave();
-      const image = await FabricImage.fromURL(item.imageUrl, {
-        crossOrigin: "anonymous",
-      });
+      let imageUrl = item.imageUrl;
+      let image: FabricImage;
+      try {
+        image = await FabricImage.fromURL(imageUrl, {
+          crossOrigin: "anonymous",
+        });
+      } catch {
+        imageUrl = await getCanvasAssetSignedUrl(
+          item.storage_path,
+          item.storage_bucket,
+        );
+        image = await FabricImage.fromURL(imageUrl, {
+          crossOrigin: "anonymous",
+        });
+      }
       const width = image.width || 1200;
       const height = image.height || 800;
       if (width > 12000 || height > 12000) {
@@ -698,9 +714,9 @@ export function useCanvasCollaboration({
         canvas.sendObjectToBack(image);
         canvas.requestRenderAll();
         imageObjectRef.current = image;
-        imageSourceRef.current = item.imageUrl;
+        imageSourceRef.current = imageUrl;
         originalImageIdRef.current = item.id;
-        originalImageUrlRef.current = item.imageUrl;
+        originalImageUrlRef.current = imageUrl;
         documentRef.current = null;
         documentIdRef.current = item.id;
         versionRef.current = 0;

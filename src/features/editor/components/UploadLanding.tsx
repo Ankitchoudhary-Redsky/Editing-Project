@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import type { CanvasLibraryItem } from "../collaboration/canvasDocumentService";
+import { getCanvasAssetSignedUrl } from "../collaboration/canvasStorageService";
 import {
   SOCIAL_CANVAS_PRESETS,
   SOCIAL_PLATFORMS,
@@ -598,7 +599,30 @@ export function UploadLanding({
                   >
                     <span className="workspace-image-preview">
                       {item.imageUrl
-                        ? <img src={item.imageUrl} alt="" loading="lazy" />
+                        ? <img
+                            src={item.imageUrl}
+                            alt=""
+                            loading="lazy"
+                            onError={(event) => {
+                              const image = event.currentTarget;
+                              if (image.dataset.signedFallback === "true") {
+                                image.hidden = true;
+                                return;
+                              }
+                              image.dataset.signedFallback = "true";
+                              void getCanvasAssetSignedUrl(
+                                item.storage_path,
+                                item.storage_bucket,
+                              )
+                                .then((signedUrl) => {
+                                  if (signedUrl) image.src = signedUrl;
+                                  else image.hidden = true;
+                                })
+                                .catch(() => {
+                                  image.hidden = true;
+                                });
+                            }}
+                          />
                         : <ImagePlus size={24} aria-hidden="true" />}
                       {openingDocumentId === item.id && (
                         <span className="workspace-image-opening">
