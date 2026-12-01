@@ -592,8 +592,10 @@
 
 .workspace-dialog {
   width: min(1060px, 100%);
-  height: min(820px, 92vh);
-  overflow: hidden;
+  height: auto;
+  max-height: min(820px, calc(100dvh - 24px));
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid #dfe7e1;
   border-radius: 8px;
   background: #f4f6f1;
@@ -604,21 +606,27 @@
   position: relative;
   inset: auto;
   width: 100%;
-  height: 100%;
+  height: auto;
   min-height: 0;
+  overflow: visible;
   border-radius: inherit;
 }
 
 .workspace-dialog .upload-landing-main {
-  min-height: 0;
+  flex: 0 0 auto;
+  align-items: stretch;
   padding: 18px 20px;
 }
 
 .workspace-dialog .workspace-library {
   width: min(940px, 100%);
-  max-height: 100%;
+  max-height: none;
   min-height: 0;
-  flex: 1;
+  flex: 0 0 auto;
+}
+
+.workspace-dialog .workspace-image-grid {
+  overflow: visible;
 }
 
 .workspace-dialog-close {
@@ -740,9 +748,25 @@
   display: grid;
   min-height: 0;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-auto-rows: max-content;
   gap: 12px;
   overflow: auto;
   padding: 1px 2px 4px 1px;
+}
+
+.upload-landing.workspace-page .upload-landing-main {
+  flex: 0 0 auto;
+  justify-content: flex-start;
+}
+
+.upload-landing.workspace-page .workspace-library {
+  max-height: none;
+  min-height: 0;
+  flex: 0 0 auto;
+}
+
+.upload-landing.workspace-page .workspace-image-grid {
+  overflow: visible;
 }
 
 .workspace-image-item {

@@ -221,7 +221,7 @@ export async function listCanvasDocuments(): Promise<CanvasLibraryItem[]> {
     .from("canvas_documents")
     .select("id,name,storage_path,storage_bucket,updated_at,document")
     .order("updated_at", { ascending: false })
-    .limit(10);
+    .limit(100);
   console.log("listCanvasDocuments count:", data?.length ?? 0);
   if (error) {
     console.error("Canvas documents query failed:", {
@@ -255,18 +255,18 @@ export async function listOriginalImagesFromStorage(): Promise<
   const supabase = getSupabaseClient();
   const storage = supabase.storage.from(CANVAS_STORAGE_BUCKET);
   const { data: folders, error: foldersError } = await storage.list("", {
-    limit: 20,
+    limit: 100,
     sortBy: { column: "name", order: "asc" },
   });
   if (foldersError) throw foldersError;
 
   const documentFolders = (folders ?? [])
     .filter((entry: any) => !entry.id && /^[0-9a-f-]{36}$/i.test(entry.name))
-    .slice(0, 20);
+    .slice(0, 100);
   const originalLists = await Promise.all(
     documentFolders.map(async (folder: any) => {
       const { data, error } = await storage.list(`${folder.name}/original`, {
-        limit: 20,
+        limit: 100,
       });
       if (error) return [];
       return (data ?? [])

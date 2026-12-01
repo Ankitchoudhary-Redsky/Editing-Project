@@ -169,7 +169,10 @@ export function UploadLanding({
   };
 
   return (
-    <section className="upload-landing" aria-label="Start editing">
+    <section
+      className={`upload-landing${!workspaceOnly && view === "workspace" ? " workspace-page" : ""}`}
+      aria-label="Start editing"
+    >
       <header className="upload-landing-header">
         <div className="upload-brand-mark">
                   <img src={img1} alt="Logo" width="35" height="35" />
