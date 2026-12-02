@@ -130,14 +130,24 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
 
   return (
     <header className="topbar">
-      <div className="brand-lockup">
+      <button
+        type="button"
+        className="brand-lockup brand-home-button"
+        onClick={() => {
+          editorMode.setActive("image");
+          tools.deleteImage();
+          tools.setActive("upload");
+        }}
+        aria-label="Go to home page"
+        title="Home"
+      >
         <div className="brand-mark">
-          <img src={img1} alt="Logo" width="35" height="35" />
+          <img src={img1} alt="" width="35" height="35" />
         </div>
         <span className="brand-name">
           e<span>studio</span>
         </span>
-      </div>
+      </button>
       <div className="project-title">
         <div>
           {project.isRenaming ? (

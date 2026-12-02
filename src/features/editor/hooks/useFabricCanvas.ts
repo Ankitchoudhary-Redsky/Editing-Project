@@ -1,68 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { Canvas, type FabricObject } from 'fabric'
-import { RotateCw } from 'lucide-react'
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { EditableThreeDShape,disposeSharedThreeDRenderer } from '../operations/EditableThreeDShape'
 import { EditableThreeDEmoji } from '../operations/EditableThreeDEmoji'
-
-const rotationIcon = new Image()
-rotationIcon.src =
-  'data:image/svg+xml;charset=utf-8,' +
-  encodeURIComponent(
-    renderToStaticMarkup(
-      createElement(RotateCw, {
-        size: 15,
-        color: '#2c7660',
-        strokeWidth: 2.2,
-      }),
-    ),
-  )
-
-function renderRotationControl(
-  ctx: CanvasRenderingContext2D,
-  left: number,
-  top: number,
-  _styleOverride: unknown,
-  fabricObject: FabricObject,
-) {
-  ctx.save()
-  ctx.translate(left, top)
-  const canvas = fabricObject.canvas;
-  const element = canvas?.upperCanvasEl;
-  const width = element?.clientWidth ?? 0;
-  const displayScale = width > 0 ? element!.getBoundingClientRect().width / width : 1;
-  ctx.scale(1 / Math.max(displayScale, 0.001), 1 / Math.max(displayScale, 0.001));
-  // ctx.fillStyle = '#ffffff'
-  // ctx.strokeStyle = '#2c7660'
-  // ctx.lineWidth = 1.5
-  ctx.beginPath()
-  ctx.arc(0, 0, 11, 0, Math.PI * 2)
-  ctx.fillStyle = '#ffffff'
-  ctx.fill()
-  ctx.stroke()
-  ctx.strokeStyle = '#2c7660'
-  ctx.lineWidth = 1.5
-  // ctx.lineCap = 'round'
-  // ctx.lineJoin = 'round'
-  // ctx.beginPath()
-  // ctx.arc(0, 0, 5, -Math.PI * 0.78, Math.PI * 0.55)
-  ctx.stroke()
-  // const arrowX = Math.cos(Math.PI * 0.55) * 5
-  // const arrowY = Math.sin(Math.PI * 0.55) * 5
-  // ctx.beginPath()
-  // ctx.moveTo(arrowX, arrowY)
-  // ctx.lineTo(arrowX - 3.2, arrowY - 0.4)
-  // ctx.moveTo(arrowX, arrowY)
-  // ctx.lineTo(arrowX - 0.4, arrowY - 3.2)
-  // ctx.stroke()
-  if (rotationIcon.complete && rotationIcon.naturalWidth > 0) {
-    ctx.drawImage(rotationIcon, -7.5, -7.5, 15, 15)
-  }
-  ctx.restore()
-}
- 
 
 function calculateFitScale(canvas: Canvas, stage: HTMLDivElement) {
   const bounds = stage.getBoundingClientRect()
@@ -133,8 +73,13 @@ export function useFabricCanvas({
         height: 800,
         preserveObjectStacking: true,
         selection: true,
+        controlsAboveOverlay: true,
+        selectionFullyContained: false,
         backgroundColor: 'rgba(0,0,0,0)',
       })
+      canvas.wrapperEl.style.overflow = 'visible'
+      canvas.wrapperEl.style.zIndex = '1'
+      canvas.upperCanvasEl.style.overflow = 'visible'
       canvas.upperCanvasEl.draggable = false
       canvasRef.current = canvas
       setFabricCanvas(canvas)
@@ -151,12 +96,17 @@ export function useFabricCanvas({
       const objectAdded = (event: { target?: FabricObject }) => {
         const rotationControl = event.target?.controls?.mtr
         if (rotationControl) {
-          rotationControl.render = renderRotationControl
-          rotationControl.cursorStyle = `url("${rotationIcon.src}") 7.5 7.5, pointer`
+          rotationControl.visible = false
+          rotationControl.actionHandler = () => false
         }
         changed()
       }
       const selectionChanged = () => {
+      const rotationControl = canvas?.getActiveObject()?.controls?.mtr
+      if (rotationControl) {
+        rotationControl.visible = false
+        rotationControl.actionHandler = () => false
+      }
       callbacksRef.current.syncSelection()
       }
   const userInteracted = () => {

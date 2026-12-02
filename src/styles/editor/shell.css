@@ -183,6 +183,19 @@
   flex: 0 0 130px;
   min-width: 190px;
 }
+.brand-home-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.brand-home-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
 /* .brand-mark { width: 26px; height: 26px; position: relative; display: grid; place-items: center; border-radius: 8px; background: var(--accent); transform: rotate(-4deg); }
 .brand-mark::before, .brand-mark::after, .brand-mark span { position: absolute; content: ''; width: 13px; height: 3px; border-radius: 3px; background: #fff; transform: rotate(-38deg); }
 .brand-mark::before { top: 8px; left: 6px; width: 9px; }

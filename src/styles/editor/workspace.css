@@ -131,8 +131,8 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow-x: hidden;
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: auto;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
@@ -171,7 +171,7 @@
   align-items: safe center;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow: visible;
   overscroll-behavior: contain;
   scrollbar-width: auto;
 }
@@ -186,18 +186,48 @@
   left: 50%;
   flex: none;
   box-sizing: border-box;
+  overflow: visible;
   transform-origin: center center;
   background-color: white;
 }
 .canvas-surface .canvas-container {
   display: block !important;
+  overflow: visible !important;
+  z-index: 1;
 }
 .canvas-surface canvas {
   display: block;
 }
 .canvas-surface canvas.upper-canvas {
+  overflow: visible;
   touch-action: none;
 }
+.full-selection-outline {
+  position: absolute;
+  z-index: 19;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.selection-rotate-handle {
+  position: absolute;
+  z-index: 20;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  place-items: center;
+  border: 1.5px solid #2c7660;
+  border-radius: 50%;
+  color: #2c7660;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(34, 45, 39, .2);
+  cursor: grab;
+  touch-action: none;
+}
+.selection-rotate-handle:active { cursor: grabbing; }
 .active-page-toolbar {
   position: absolute;
   z-index: 12;
@@ -1049,6 +1079,12 @@
   background: rgba(255, 255, 255, 0.76);
 }
 .upload-landing-header {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  height: 58px;
+  min-height: 58px;
+  flex: 0 0 58px;
   border-bottom: 1px solid #dfe6de;
 }
 .upload-brand-mark {

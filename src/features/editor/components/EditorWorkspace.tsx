@@ -12,7 +12,7 @@ import {
   Pencil, Trash2,
   UnlockKeyhole,
   Upload,
-  Copy, CopyPlus, Rotate3D, RotateCcw,
+  Copy, CopyPlus, Rotate3D, RotateCcw, RotateCw,
   Ellipsis, AlignLeft, AlignCenter, AlignRight, Download, Link2,
   ExternalLink, MessageSquare, Layers3, ChevronRight, Clipboard, ClipboardPaste,
   Paintbrush as PaintbrushIcon, BookmarkPlus,
@@ -20,7 +20,7 @@ import {
 import { createPortal } from 'react-dom'
 import type { DragEvent, PointerEvent as ReactPointerEvent, ReactNode, Ref } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { FabricImage, type FabricObject } from 'fabric'
+import { controlsUtils, FabricImage, Point, util, type FabricObject, type Transform } from 'fabric'
 import { UploadLanding } from "./UploadLanding";
 import { useEditor } from '../EditorContext'
 import { useTemplateFeature } from '../../templates/components/TemplateFeatureContext'
@@ -55,6 +55,8 @@ type ObjectComment = {
   createdAt: string
   updatedAt?: string
 }
+
+type RotationHandleSide = 'top' | 'right' | 'bottom' | 'left'
 
 function readObjectComments(object: FabricObject): ObjectComment[] {
   const savedComments = object.get('comments')
@@ -232,8 +234,25 @@ export function EditorWorkspace({
   const pasteCountRef = useRef(0)
   const copiedStyleRef = useRef<Record<string, unknown> | null>(null)
   const floatingToolbarRef = useRef<HTMLDivElement | null>(null)
-  const lastToolbarObjectTopRef = useRef<{ selected: FabricObject; top: number } | null>(null)
+  const resizeDragRef = useRef<{
+    pointerId: number
+    handle: string
+    selected: FabricObject
+    center: Point
+    angle: number
+    scaleX: number
+    scaleY: number
+  } | null>(null)
+  const selectionRotationDragRef = useRef<{
+    pointerId: number
+    selected: FabricObject
+    transform: Transform
+  } | null>(null)
   const [toolbarPlacement, setToolbarPlacement] = useState<{ selected: FabricObject; below: boolean } | null>(null)
+  const [rotationHandlePlacement, setRotationHandlePlacement] = useState<{
+    selected: FabricObject
+    side: RotationHandleSide
+  } | null>(null)
   const objectMenuRef = useRef<HTMLDivElement | null>(null)
   const objectMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [objectMenuPosition, setObjectMenuPosition] = useState<{
@@ -372,9 +391,339 @@ export function EditorWorkspace({
     : null
   const selectedThreeDBounds = selectedThreeDObject?.getBoundingRect()
   const selectedBounds = canvas.selected?.getBoundingRect()
-  const selectedIsBaseImage = canvas.selected?.get(BASE_IMAGE_PROPERTY) === true
-  const toolbarScale = Math.max(0.001, canvas.fitScale * canvas.zoom)
   const toolbarBelow = toolbarPlacement?.selected === canvas.selected && toolbarPlacement.below
+  const currentRotationSide = rotationHandlePlacement?.selected === canvas.selected
+    ? rotationHandlePlacement.side
+    : toolbarBelow ? 'top' : 'bottom'
+  const selectedRotationHandle = canvas.selected ? (() => {
+    const selected = canvas.selected!
+    const center = selected.getCenterPoint()
+    const angle = ((selected.angle ?? 0) * Math.PI) / 180
+    const halfWidth = selected.getScaledWidth() / 2 + 40
+    const halfHeight = selected.getScaledHeight() / 2 + 40
+    const sine = Math.sin(angle)
+    const cosine = Math.cos(angle)
+    const offsets: Record<RotationHandleSide, { x: number; y: number }> = {
+      top: { x: sine * halfHeight, y: -cosine * halfHeight },
+      right: { x: cosine * halfWidth, y: sine * halfWidth },
+      bottom: { x: -sine * halfHeight, y: cosine * halfHeight },
+      left: { x: -cosine * halfWidth, y: -sine * halfWidth },
+    }
+    const offset = offsets[currentRotationSide]
+    return {
+      left: center.x + offset.x,
+      top: center.y + offset.y,
+    }
+  })() : null
+  const toolbarScale = Math.max(0.001, canvas.fitScale * canvas.zoom)
+  const [selectionTransformVersion, setSelectionTransformVersion] = useState(0)
+  const resizeRenderFrameRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (!fabricCanvas) return
+    let frame = 0
+    const refreshSelectionTransform = () => {
+      if (frame) cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        setSelectionTransformVersion((version) => version + 1)
+      })
+    }
+    fabricCanvas.on('object:moving', refreshSelectionTransform)
+    fabricCanvas.on('object:scaling', refreshSelectionTransform)
+    fabricCanvas.on('object:rotating', refreshSelectionTransform)
+    fabricCanvas.on('object:modified', refreshSelectionTransform)
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      fabricCanvas.off('object:moving', refreshSelectionTransform)
+      fabricCanvas.off('object:scaling', refreshSelectionTransform)
+      fabricCanvas.off('object:rotating', refreshSelectionTransform)
+      fabricCanvas.off('object:modified', refreshSelectionTransform)
+    }
+  }, [fabricCanvas])
+  useEffect(() => {
+    const selected = canvas.selected
+    const stage = stageScrollRef.current
+    const surface = canvasSurfaceRef.current
+    if (!selected || !stage || !surface) return
+
+    let frame: number | null = null
+    const updatePlacement = () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        frame = null
+        const stageBounds = stage.getBoundingClientRect()
+        const surfaceBounds = surface.getBoundingClientRect()
+        if (!surfaceBounds.width || !surfaceBounds.height) return
+
+        const center = selected.getCenterPoint()
+        const angle = ((selected.angle ?? 0) * Math.PI) / 180
+        const sine = Math.sin(angle)
+        const cosine = Math.cos(angle)
+        const halfWidth = selected.getScaledWidth() / 2 + 40
+        const halfHeight = selected.getScaledHeight() / 2 + 40
+        const points: Record<RotationHandleSide, { x: number; y: number }> = {
+          top: { x: center.x + sine * halfHeight, y: center.y - cosine * halfHeight },
+          right: { x: center.x + cosine * halfWidth, y: center.y + sine * halfWidth },
+          bottom: { x: center.x - sine * halfHeight, y: center.y + cosine * halfHeight },
+          left: { x: center.x - cosine * halfWidth, y: center.y - sine * halfWidth },
+        }
+        const scaleX = surfaceBounds.width / canvas.dimensions.width
+        const scaleY = surfaceBounds.height / canvas.dimensions.height
+        const toolbarBounds = floatingToolbarRef.current?.getBoundingClientRect()
+        const toolbarSide: RotationHandleSide = toolbarBelow ? 'bottom' : 'top'
+        const preferredSide = rotationHandlePlacement?.selected === selected
+          ? rotationHandlePlacement.side
+          : toolbarBelow ? 'top' : 'bottom'
+        const orderedSides: RotationHandleSide[] = [
+          preferredSide,
+          ...(['top', 'right', 'bottom', 'left'] as const).filter((side) => side !== preferredSide),
+        ]
+        let bestSide = preferredSide
+        let bestScore = Number.NEGATIVE_INFINITY
+
+        for (const side of orderedSides) {
+          const point = points[side]
+          const clientX = surfaceBounds.left + point.x * scaleX
+          const clientY = surfaceBounds.top + point.y * scaleY
+          const visibleSpace = Math.min(
+            clientX - stageBounds.left - 12,
+            stageBounds.right - clientX - 12,
+            clientY - stageBounds.top - 12,
+            stageBounds.bottom - clientY - 12,
+          )
+          const overlapsToolbar = toolbarBounds !== undefined &&
+            clientX + 12 > toolbarBounds.left - 6 &&
+            clientX - 12 < toolbarBounds.right + 6 &&
+            clientY + 12 > toolbarBounds.top - 6 &&
+            clientY - 12 < toolbarBounds.bottom + 6
+          const score = visibleSpace - (side === toolbarSide ? 10000 : 0) - (overlapsToolbar ? 10000 : 0)
+          if (score > bestScore) {
+            bestScore = score
+            bestSide = side
+          }
+        }
+
+        setRotationHandlePlacement((current) =>
+          current?.selected === selected && current.side === bestSide
+            ? current
+            : { selected, side: bestSide },
+        )
+      })
+    }
+
+    updatePlacement()
+    stage.addEventListener('scroll', updatePlacement, { passive: true })
+    window.addEventListener('resize', updatePlacement)
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      stage.removeEventListener('scroll', updatePlacement)
+      window.removeEventListener('resize', updatePlacement)
+    }
+  }, [canvas.dimensions.height, canvas.dimensions.width, canvas.fitScale, canvas.selected, canvas.zoom, rotationHandlePlacement, selectionTransformVersion, toolbarBelow])
+  const beginSelectionRotation = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const selected = canvas.selected
+    if (event.button !== 0 || !event.isPrimary || !selected || !fabricCanvas || selected.get('layerLocked') === true) return
+    event.stopPropagation()
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const scenePointer = fabricCanvas.getScenePoint(event.nativeEvent)
+    const pointer = selected.group
+      ? util.sendPointToPlane(scenePointer, undefined, selected.group.calcTransformMatrix())
+      : scenePointer
+    const originX = 'center'
+    const originY = 'center'
+    selectionRotationDragRef.current = {
+      pointerId: event.pointerId,
+      selected,
+      transform: {
+        target: selected,
+        action: 'rotate',
+        actionHandler: controlsUtils.rotationWithSnapping,
+        actionPerformed: false,
+        corner: 'mtr',
+        scaleX: selected.scaleX,
+        scaleY: selected.scaleY,
+        skewX: selected.skewX,
+        skewY: selected.skewY,
+        offsetX: pointer.x - selected.left,
+        offsetY: pointer.y - selected.top,
+        originX,
+        originY,
+        ex: pointer.x,
+        ey: pointer.y,
+        lastX: pointer.x,
+        lastY: pointer.y,
+        theta: ((selected.angle ?? 0) * Math.PI) / 180,
+        width: selected.width,
+        height: selected.height,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        original: {
+          scaleX: selected.scaleX,
+          scaleY: selected.scaleY,
+          skewX: selected.skewX,
+          skewY: selected.skewY,
+          angle: selected.angle,
+          left: selected.left,
+          flipX: selected.flipX,
+          flipY: selected.flipY,
+          top: selected.top,
+          originX,
+          originY,
+        },
+      },
+    }
+  }
+  const moveSelectionRotation = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = selectionRotationDragRef.current
+    if (
+      !drag ||
+      drag.pointerId !== event.pointerId ||
+      !fabricCanvas ||
+      !event.currentTarget.hasPointerCapture(event.pointerId)
+    ) return
+    event.preventDefault()
+    const scenePointer = fabricCanvas.getScenePoint(event.nativeEvent)
+    const pointer = drag.selected.group
+      ? util.sendPointToPlane(scenePointer, undefined, drag.selected.group.calcTransformMatrix())
+      : scenePointer
+    drag.transform.shiftKey = event.shiftKey
+    drag.transform.altKey = event.altKey
+    const actionPerformed = drag.transform.actionHandler?.(
+      event.nativeEvent,
+      drag.transform,
+      pointer.x,
+      pointer.y,
+    )
+    if (actionPerformed) {
+      drag.transform.actionPerformed = true
+      drag.selected.setCoords()
+      fabricCanvas.requestRenderAll()
+      setSelectionTransformVersion((version) => version + 1)
+    }
+  }
+  const endSelectionRotation = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = selectionRotationDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    selectionRotationDragRef.current = null
+    fabricCanvas?.requestRenderAll()
+    setSelectionTransformVersion((version) => version + 1)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    if (drag.transform.actionPerformed) {
+      fabricCanvas?.fire('object:modified', { target: drag.selected })
+    }
+  }
+  const beginSelectionResize = (event: ReactPointerEvent<SVGCircleElement>, handle: string) => {
+    const selected = canvas.selected
+    if (!selected || selected.get('layerLocked') === true) return
+    event.stopPropagation()
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const center = selected.getCenterPoint()
+    resizeDragRef.current = {
+      pointerId: event.pointerId,
+      handle,
+      selected,
+      center: new Point(center.x, center.y),
+      angle: ((selected.angle ?? 0) * Math.PI) / 180,
+      scaleX: selected.scaleX ?? 1,
+      scaleY: selected.scaleY ?? 1,
+    }
+  }
+
+  const moveSelectionResize = (event: ReactPointerEvent<SVGCircleElement>) => {
+    const drag = resizeDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    event.preventDefault()
+
+    const upperCanvas = fabricCanvas?.upperCanvasEl
+    if (!upperCanvas) return
+    const bounds = upperCanvas.getBoundingClientRect()
+    const pointer = new Point(
+      (event.clientX - bounds.left) * fabricCanvas.getWidth() / bounds.width,
+      (event.clientY - bounds.top) * fabricCanvas.getHeight() / bounds.height,
+    )
+
+    const angle = drag.angle
+    const cosine = Math.cos(angle)
+    const sine = Math.sin(angle)
+    const toLocal = (point: Point) => {
+      const dx = point.x - drag.center.x
+      const dy = point.y - drag.center.y
+      return new Point(dx * cosine + dy * sine, -dx * sine + dy * cosine)
+    }
+
+    const width = drag.selected.width ?? 1
+    const height = drag.selected.height ?? 1
+    const localPointer = toLocal(pointer)
+    let scaleX = drag.scaleX
+    let scaleY = drag.scaleY
+
+    if (drag.handle.includes('r')) {
+      scaleX = Math.max(0.05, (localPointer.x + (drag.scaleX * width) / 2) / width)
+    } else if (drag.handle.includes('l')) {
+      scaleX = Math.max(0.05, ((drag.scaleX * width) / 2 - localPointer.x) / width)
+    }
+    if (drag.handle.includes('b')) {
+      scaleY = Math.max(0.05, (localPointer.y + (drag.scaleY * height) / 2) / height)
+    } else if (drag.handle.includes('t')) {
+      scaleY = Math.max(0.05, ((drag.scaleY * height) / 2 - localPointer.y) / height)
+    }
+
+    if (drag.handle.length === 1) {
+      if (drag.handle === 'r' || drag.handle === 'l') scaleY = drag.scaleY
+      if (drag.handle === 't' || drag.handle === 'b') scaleX = drag.scaleX
+    }
+
+    const signX = drag.handle.includes('r') ? 1 : drag.handle.includes('l') ? -1 : 0
+    const signY = drag.handle.includes('b') ? 1 : drag.handle.includes('t') ? -1 : 0
+    let centerX = drag.center.x
+    let centerY = drag.center.y
+
+    if (signX !== 0) {
+      const oldEdge = signX * (width * drag.scaleX) / 2
+      const newEdge = signX * (width * scaleX) / 2
+      centerX += ((newEdge - oldEdge) / 2) * cosine
+      centerY += ((newEdge - oldEdge) / 2) * sine
+    }
+    if (signY !== 0) {
+      const oldEdge = signY * (height * drag.scaleY) / 2
+      const newEdge = signY * (height * scaleY) / 2
+      centerX += ((newEdge - oldEdge) / 2) * -sine
+      centerY += ((newEdge - oldEdge) / 2) * cosine
+    }
+
+    drag.selected.set({ scaleX, scaleY })
+    drag.selected.setPositionByOrigin(new Point(centerX, centerY), 'center', 'center')
+    drag.selected.setCoords()
+
+    if (resizeRenderFrameRef.current !== null) {
+      cancelAnimationFrame(resizeRenderFrameRef.current)
+    }
+    resizeRenderFrameRef.current = requestAnimationFrame(() => {
+      resizeRenderFrameRef.current = null
+      fabricCanvas.requestRenderAll()
+      setSelectionTransformVersion((version) => version + 1)
+    })
+  }
+
+  const endSelectionResize = (event: ReactPointerEvent<SVGCircleElement>) => {
+    if (resizeDragRef.current?.pointerId !== event.pointerId) return
+    resizeDragRef.current = null
+    if (resizeRenderFrameRef.current !== null) {
+      cancelAnimationFrame(resizeRenderFrameRef.current)
+      resizeRenderFrameRef.current = null
+    }
+    fabricCanvas?.requestRenderAll()
+    setSelectionTransformVersion((version) => version + 1)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    if (canvas.selected) fabricCanvas?.fire('object:modified', { target: canvas.selected })
+  }
+
   useEffect(() => {
     setObjectMenuOpen(false)
     setObjectAlignMenuOpen(false)
@@ -385,49 +734,40 @@ export function EditorWorkspace({
 
   useEffect(() => {
     const selected = canvas.selected
-    if (!fabricCanvas || !selected) {
-      lastToolbarObjectTopRef.current = null
-      return
-    }
+    const stage = stageScrollRef.current
+    const surface = canvasSurfaceRef.current
+    const toolbar = floatingToolbarRef.current
+    if (!fabricCanvas || !selected || !stage || !surface || !toolbar) return
 
-    lastToolbarObjectTopRef.current = { selected, top: selected.getBoundingRect().top }
-    const updateToolbarDuringMove = () => {
+    const updateToolbarSide = () => {
       const bounds = selected.getBoundingRect()
-      const previous = lastToolbarObjectTopRef.current
-      if (!previous || previous.selected !== selected || bounds.top === previous.top) return
+      const stageBounds = stage.getBoundingClientRect()
+      const surfaceBounds = surface.getBoundingClientRect()
+      const toolbarBounds = toolbar.getBoundingClientRect()
+      const scaleY = surfaceBounds.height / canvas.dimensions.height
+      if (!scaleY || !toolbarBounds.height) return
 
-      const below = bounds.top < previous.top
+      const objectTop = surfaceBounds.top + bounds.top * scaleY
+      const objectBottom = surfaceBounds.top + (bounds.top + bounds.height) * scaleY
+      const gap = 8
+      const margin = 8
+      const aboveFits = objectTop - toolbarBounds.height - gap >= stageBounds.top + margin
+      const belowFits = objectBottom + gap + toolbarBounds.height <= stageBounds.bottom - margin
+      const currentBelow = toolbarPlacement?.selected === selected && toolbarPlacement.below
+      const below = aboveFits && belowFits
+        ? currentBelow
+        : belowFits ? true : aboveFits ? false : stageBounds.bottom - objectBottom > objectTop - stageBounds.top
+
       setToolbarPlacement((current) =>
         current?.selected === selected && current.below === below
           ? current
           : { selected, below },
       )
-
-      const toolbar = floatingToolbarRef.current
-      if (toolbar) {
-        const scale = Math.max(0.001, canvas.fitScale * canvas.zoom)
-        const toolbarWidth = (toolbar.offsetWidth || 180) / scale
-        const toolbarMargin = 8 / scale
-        const rawLeft = bounds.left + bounds.width - (selected.get(BASE_IMAGE_PROPERTY) === true ? 29 : 2) / scale
-        const minLeft = toolbarWidth + toolbarMargin
-        const maxLeft = canvas.dimensions.width - toolbarMargin
-        const left = Math.max(Math.min(rawLeft, maxLeft), Math.min(minLeft, maxLeft))
-        const top = below
-          ? bounds.top + bounds.height + 16 / scale
-          : bounds.top - 6 / scale
-
-        toolbar.style.left = `${left}px`
-        toolbar.style.top = `${top}px`
-        toolbar.style.transform = `translate(-100%, ${below ? '0' : '-100%'}) scale(${1 / scale})`
-        toolbar.classList.toggle('toolbar-below', below)
-      }
-
-      lastToolbarObjectTopRef.current = { selected, top: bounds.top }
     }
 
-    fabricCanvas.on('object:moving', updateToolbarDuringMove)
-    return () => fabricCanvas.off('object:moving', updateToolbarDuringMove)
-  }, [canvas.dimensions.width, canvas.fitScale, canvas.selected, canvas.zoom, fabricCanvas])
+    fabricCanvas.on('object:moving', updateToolbarSide)
+    return () => fabricCanvas.off('object:moving', updateToolbarSide)
+  }, [canvas.dimensions.height, canvas.selected, canvasSurfaceRef, fabricCanvas, toolbarPlacement])
 
   useEffect(() => {
     if (!objectMenuOpen) return
@@ -1273,6 +1613,59 @@ export function EditorWorkspace({
     ...addedPages.map((page) => page.id).filter((pageId) => !pageOrder.includes(pageId)),
   ]
   if (!orderedPageIds.includes(null)) orderedPageIds.unshift(null)
+
+  useLayoutEffect(() => {
+    const toolbar = floatingToolbarRef.current
+    const stage = stageScrollRef.current
+    const surface = canvasSurfaceRef.current
+    if (!toolbar || !stage || !surface || !canvas.selected || !selectedBounds) return
+
+    const positionToolbar = () => {
+      const stageBounds = stage.getBoundingClientRect()
+      const surfaceBounds = surface.getBoundingClientRect()
+      const toolbarBounds = toolbar.getBoundingClientRect()
+      if (!surfaceBounds.width || !surfaceBounds.height || !toolbarBounds.width || !toolbarBounds.height) return
+
+      const scaleX = surfaceBounds.width / canvas.dimensions.width
+      const scaleY = surfaceBounds.height / canvas.dimensions.height
+      const objectTop = surfaceBounds.top + selectedBounds.top * scaleY
+      const objectBottom = surfaceBounds.top + (selectedBounds.top + selectedBounds.height) * scaleY
+      const gap = 8
+      const margin = 8
+      const aboveTop = objectTop - toolbarBounds.height - gap
+      const belowTop = objectBottom + gap
+      const aboveFits = aboveTop >= stageBounds.top + margin
+      const belowFits = belowTop + toolbarBounds.height <= stageBounds.bottom - margin
+      const below = aboveFits && belowFits
+        ? toolbarBelow
+        : belowFits ? true : aboveFits ? false : stageBounds.bottom - objectBottom > objectTop - stageBounds.top
+      const minLeft = stageBounds.left + margin
+      const maxLeft = stageBounds.right - margin - toolbarBounds.width
+      const centerX = surfaceBounds.left + (selectedBounds.left + selectedBounds.width / 2) * scaleX
+      const left = maxLeft < minLeft
+        ? stageBounds.left + (stageBounds.width - toolbarBounds.width) / 2
+        : Math.max(minLeft, Math.min(centerX - toolbarBounds.width / 2, maxLeft))
+      const minTop = stageBounds.top + margin
+      const maxTop = stageBounds.bottom - margin - toolbarBounds.height
+      const desiredTop = below ? belowTop : aboveTop
+      const top = maxTop < minTop
+        ? stageBounds.top + (stageBounds.height - toolbarBounds.height) / 2
+        : Math.max(minTop, Math.min(desiredTop, maxTop))
+
+      toolbar.style.left = `${(left + toolbarBounds.width / 2 - surfaceBounds.left) / scaleX}px`
+      toolbar.style.top = `${(top - surfaceBounds.top) / scaleY}px`
+      toolbar.style.transform = `translate(-50%, 0) scale(${1 / toolbarScale})`
+      toolbar.classList.toggle('toolbar-below', below)
+    }
+
+    positionToolbar()
+    stage.addEventListener('scroll', positionToolbar, { passive: true })
+    window.addEventListener('resize', positionToolbar)
+    return () => {
+      stage.removeEventListener('scroll', positionToolbar)
+      window.removeEventListener('resize', positionToolbar)
+    }
+  }, [canvas.dimensions.height, canvas.dimensions.width, canvas.selected, canvasSurfaceRef, selectedBounds, toolbarBelow, toolbarScale])
  
   useEffect(() => {
     registerPageActions({
@@ -1283,14 +1676,7 @@ export function EditorWorkspace({
   }, [deletePage, registerPageActions])
   
   const toolbarPosition = selectedBounds ? (() => {
-    const toolbarWidth = (floatingToolbarRef.current?.offsetWidth ?? 180) / toolbarScale;
-    const toolbarMargin = 8 / toolbarScale;
-    const rawToolbarLeft = selectedIsBaseImage
-      ? selectedBounds.left + selectedBounds.width - 29 / toolbarScale
-      : selectedBounds.left + selectedBounds.width - 2 / toolbarScale;
-    const minToolbarLeft = toolbarWidth + toolbarMargin;
-    const maxToolbarLeft = canvas.dimensions.width - toolbarMargin;
-    const toolbarLeft = Math.max(Math.min(rawToolbarLeft, maxToolbarLeft), Math.min(minToolbarLeft, maxToolbarLeft));
+    const toolbarLeft = selectedBounds.left + selectedBounds.width / 2
     const rawToolbarTop = toolbarBelow
       ? selectedBounds.top + selectedBounds.height + 16 / toolbarScale
       : selectedBounds.top - 6 / toolbarScale;
@@ -1370,6 +1756,89 @@ export function EditorWorkspace({
                   />
                 </>
               )}
+              {fabricCanvas && canvas.selected && selectedBounds && (() => {
+                void selectionTransformVersion
+                const selected = canvas.selected
+                const center = selected.getCenterPoint()
+                const width = selected.getScaledWidth()
+                const height = selected.getScaledHeight()
+                const angle = ((selected.angle ?? 0) * Math.PI) / 180
+                const cosine = Math.cos(angle)
+                const sine = Math.sin(angle)
+                const corners = [
+                  [-width / 2, -height / 2],
+                  [width / 2, -height / 2],
+                  [width / 2, height / 2],
+                  [-width / 2, height / 2],
+                ].map(([x, y]) => ({
+                  x: center.x + x * cosine - y * sine,
+                  y: center.y + x * sine + y * cosine,
+                }))
+                const points = corners.map((corner) => `${corner.x},${corner.y}`).join(' ')
+
+                return (
+                  <svg
+                    className="full-selection-outline"
+                    width={canvas.dimensions.width}
+                    height={canvas.dimensions.height}
+                    viewBox={`0 0 ${canvas.dimensions.width} ${canvas.dimensions.height}`}
+                    aria-hidden="true"
+                  >
+                    <polygon
+                      points={points}
+                      fill="none"
+                      stroke="#2c7660"
+                      strokeWidth={2 / toolbarScale}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    {[
+                      { ...corners[0], name: 'tl' },
+                      { x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2, name: 't' },
+                      { ...corners[1], name: 'tr' },
+                      { x: (corners[1].x + corners[2].x) / 2, y: (corners[1].y + corners[2].y) / 2, name: 'r' },
+                      { ...corners[2], name: 'br' },
+                      { x: (corners[2].x + corners[3].x) / 2, y: (corners[2].y + corners[3].y) / 2, name: 'b' },
+                      { ...corners[3], name: 'bl' },
+                      { x: (corners[3].x + corners[0].x) / 2, y: (corners[3].y + corners[0].y) / 2, name: 'l' },
+                    ].map((handle) => (
+                      <circle
+                        key={handle.name}
+                        cx={handle.x}
+                        cy={handle.y}
+                        onPointerDown={(event) => beginSelectionResize(event, handle.name)}
+                        onPointerMove={moveSelectionResize}
+                        onPointerUp={endSelectionResize}
+                        onPointerCancel={endSelectionResize}
+                        style={{ pointerEvents: 'all', cursor: handle.name.length === 2 ? 'nwse-resize' : 'move' }}
+                        r={6 / toolbarScale}
+                        fill="#ffffff"
+                        stroke="#2c7660"
+                        strokeWidth={2 / toolbarScale}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    ))}
+                  </svg>
+                )
+              })()}
+              {fabricCanvas && canvas.selected && selectedRotationHandle && !selectedThreeDObject && canvas.selected.get('layerLocked') !== true && (
+                <button
+                  type="button"
+                  className="selection-rotate-handle"
+                  aria-label="Drag to rotate object"
+                  title="Drag to rotate"
+                  style={{
+                    left: selectedRotationHandle.left,
+                    top: selectedRotationHandle.top,
+                    transform: `translate(-50%, -50%) scale(${1 / toolbarScale})`,
+                  }}
+                  onPointerDown={beginSelectionRotation}
+                  onPointerMove={moveSelectionRotation}
+                  onPointerUp={endSelectionRotation}
+                  onPointerCancel={endSelectionRotation}
+                >
+                  <RotateCw size={15} strokeWidth={2.2} />
+                </button>
+              )}
               {fabricCanvas && selectedThreeDObject && selectedThreeDBounds && (
               <button
                 type="button"
@@ -1394,7 +1863,7 @@ export function EditorWorkspace({
                   style={{
                     left: toolbarPosition?.left ?? 0,
                     top: toolbarPosition?.top ?? 0,
-                    transform: `translate(-100%, ${toolbarBelow ? '0' : '-100%'}) scale(${1 / toolbarScale})`,
+                    transform: `translate(-50%, ${toolbarBelow ? '0' : '-100%'}) scale(${1 / toolbarScale})`,
                   }}
                   onPointerDown={(event) => event.stopPropagation()}
                 >

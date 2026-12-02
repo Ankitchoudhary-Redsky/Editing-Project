@@ -9,6 +9,49 @@
   backdrop-filter: blur(2px);
   animation: fade-in 0.15s ease-out;
 }
+
+.upload-start-backdrop {
+  z-index: 20;
+}
+
+.upload-start-modal {
+  position: relative;
+  width: min(540px, 100%);
+  min-height: min(350px, calc(100dvh - 40px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  padding: 34px 28px 28px;
+  border: 1px solid #dfe7df;
+  border-style: solid;
+  background: #fff;
+}
+
+.upload-modal-close {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #64746a;
+  background: transparent;
+  cursor: pointer;
+}
+
+.upload-modal-close:hover {
+  color: #263b30;
+  background: #edf2ed;
+}
+
+@media (max-width: 600px) {
+  .upload-start-backdrop { padding: 12px; }
+  .upload-start-modal { min-height: min(330px, calc(100dvh - 24px)); max-height: calc(100dvh - 24px); padding: 38px 16px 22px; }
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;

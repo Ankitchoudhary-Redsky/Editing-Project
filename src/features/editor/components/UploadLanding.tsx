@@ -4,17 +4,26 @@ import {
   AtSign,
   BriefcaseBusiness,
   Camera,
+  ChevronLeft,
+  ChevronRight,
   CirclePlay,
   FolderOpen,
+  GraduationCap,
+  House,
   ImagePlus,
+  LayoutTemplate,
   LoaderCircle,
   MessageCircle,
+  Plus,
   RectangleHorizontal,
   RectangleVertical,
   RefreshCw,
   Search,
+  Square,
+  Share2,
   Upload,
   UsersRound,
+  Video,
   X,
 } from "lucide-react";
 import type { CanvasLibraryItem } from "../collaboration/canvasDocumentService";
@@ -26,8 +35,42 @@ import {
   type SocialPlatformId,
 } from "../model/socialCanvasPresets";
 import img1 from "../../../assets/logo.png";
-import { useTemplateFeature } from "../../templates";
+import { TEMPLATE_CATEGORIES, useTemplateFeature } from "../../templates";
 import { TemplatePreview } from "../../templates/components/TemplatePreview";
+
+const HOME_TEMPLATE_SUBCATEGORIES = [
+  "Presentation Templates",
+  "Instagram Posts",
+  "Instagram Stories",
+  "Instagram Reels Covers",
+  "YouTube Thumbnails",
+  "YouTube Channel Banners",
+  "Resume Templates",
+  "Business Cards",
+  "Portfolio Designs",
+  "Academic Posters",
+  "Technical Presentations",
+  "Greeting Cards",
+];
+
+type HomeTemplateCategory = { id: string; categoryId: string; subcategory: string };
+
+const HOME_TEMPLATE_CATEGORIES: HomeTemplateCategory[] = TEMPLATE_CATEGORIES.flatMap((category) =>
+  category.subcategories
+    .filter((subcategory) => HOME_TEMPLATE_SUBCATEGORIES.includes(subcategory))
+    .map((subcategory) => ({
+      id: `${category.id}:${subcategory}`,
+      categoryId: category.id,
+      subcategory,
+    })),
+);
+
+const TEMPLATE_QUICK_FILTERS = [
+  { id: "social-media", label: "Social media", icon: Share2 },
+  { id: "video", label: "Video", icon: Video },
+  { id: "business-professional", label: "Business", icon: BriefcaseBusiness },
+  { id: "education-students", label: "Education", icon: GraduationCap },
+];
 
 type UploadLandingProps = {
   restoring: boolean;
@@ -66,11 +109,18 @@ export function UploadLanding({
   onClose,
 }: UploadLandingProps) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const categoryRail = useRef<HTMLDivElement>(null);
+  const templateRail = useRef<HTMLDivElement>(null);
+  const pickerRef = useRef<HTMLElement>(null);
+  const homeTop = useRef<HTMLElement>(null);
+  const blankCanvasSection = useRef<HTMLElement>(null);
   const [progress, setProgress] = useState(0);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [view, setView] = useState<"upload" | "new" | "workspace">(initialView);
+  const [activeSideNav, setActiveSideNav] = useState<"create" | "home" | "templates" | null>("home");
   const [search, setSearch] = useState("");
   const [orientation, setOrientation] = useState<"landscape" | "portrait">("landscape");
   const [creatingCanvas, setCreatingCanvas] = useState(false);
@@ -81,6 +131,8 @@ export function UploadLanding({
   const [customHeight, setCustomHeight] = useState("800");
   const [customUnit, setCustomUnit] = useState<"px" | "in" | "cm">("px");
   const [visibleTemplateCount, setVisibleTemplateCount] = useState(10);
+  const [selectedTemplateCategory, setSelectedTemplateCategory] = useState<{ categoryId: string; subcategory: string } | null>(null);
+  const [templateBrowseCategory, setTemplateBrowseCategory] = useState<string | null>(null);
   const { templates, loading: templatesLoading, applyTemplateToNewCanvas, busy: templateBusy } = useTemplateFeature();
 
   const platformIcon = {
@@ -126,11 +178,57 @@ export function UploadLanding({
     void createCanvas(item.width, item.height);
   };
 
+  const navigateSide = (destination: "home" | "templates") => {
+    setActiveSideNav(destination);
+    setView("new");
+    setSelectedPlatform(null);
+    if (destination === "templates") {
+      setSelectedTemplateCategory(null);
+      setTemplateBrowseCategory(null);
+    }
+    requestAnimationFrame(() => {
+      const target = destination === "templates" ? pickerRef.current : homeTop.current;
+      if (destination === "templates") {
+        pickerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      }
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
+  const navigateToTemplateCategory = (category: HomeTemplateCategory) => {
+    setActiveSideNav("templates");
+    setView("new");
+    setSelectedPlatform(null);
+    setTemplateBrowseCategory(null);
+    setSelectedTemplateCategory(category);
+    requestAnimationFrame(() => pickerRef.current?.scrollTo({ top: 0, behavior: "smooth" }));
+  };
+
 
   const matchingItems = libraryItems.filter((item) =>
     `${item.name} ${item.storage_path}`
       .toLowerCase()
       .includes(search.toLowerCase()),
+  );
+  const getLibraryPreviewUrl = (item: CanvasLibraryItem) =>
+    item.imageUrl || templates.find((template) => template.name === item.name)?.thumbnail || "";
+  const homeSearch = search.trim().toLowerCase();
+  const matchingTemplates = templates.filter((template) => {
+    const matchesQuickFilter = !templateBrowseCategory || (templateBrowseCategory === "video"
+      ? template.category === "social-media" && /youtube|reels|video/i.test(`${template.name} ${template.subcategory ?? ""}`)
+      : template.category === templateBrowseCategory);
+    return `${template.name} ${template.orientation}`.toLowerCase().includes(homeSearch)
+      && matchesQuickFilter
+      && (!selectedTemplateCategory || (
+        template.category === selectedTemplateCategory.categoryId
+        && template.subcategory === selectedTemplateCategory.subcategory
+      ));
+  });
+  const recentItems = libraryItems
+    .filter((item) => `${item.name} ${item.storage_path}`.toLowerCase().includes(homeSearch))
+    .slice(0, 5);
+  const matchingPlatforms = SOCIAL_PLATFORMS.filter((platform) =>
+    `${platform.name} ${platform.description}`.toLowerCase().includes(homeSearch),
   );
 
   const upload = async (file?: File) => {
@@ -168,6 +266,11 @@ export function UploadLanding({
     void upload(event.dataTransfer.files[0]);
   };
 
+  const closeUploadModal = () => {
+    setUploadModalOpen(false);
+    setActiveSideNav(view === "new" ? "home" : null);
+  };
+
   return (
     <section
       className={`upload-landing${!workspaceOnly && view === "workspace" ? " workspace-page" : ""}`}
@@ -178,7 +281,7 @@ export function UploadLanding({
                   <img src={img1} alt="Logo" width="35" height="35" />
                 </div>
         <span className="brand-name">e<span>studio</span></span>
-        <span className="upload-local-label">LOCAL IMAGE EDITOR</span>
+        {/* <span className="upload-local-label">LOCAL IMAGE EDITOR</span> */}
         {onClose && (
           <button
             type="button"
@@ -191,41 +294,34 @@ export function UploadLanding({
           </button>
         )}
       </header>
-      <div className="upload-landing-main">
+      {!workspaceOnly && (
+        <input
+          ref={fileInput}
+          hidden
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          onChange={(event) => {
+            void upload(event.currentTarget.files?.[0]);
+            event.currentTarget.value = "";
+          }}
+        />
+      )}
+      <div className={`upload-landing-main${!workspaceOnly ? " has-side-nav" : ""}${activeSideNav === "templates" && view === "new" ? " template-browse-main" : ""}`}>
         {!workspaceOnly && (
-          <nav className="workspace-tabs" aria-label="Start options">
-            <button
-              type="button"
-              className={view === "upload" ? "active" : ""}
-              aria-pressed={view === "upload"}
-              onClick={() => setView("upload")}
-            >
-              <Upload size={15} /> Upload
+          <nav className="landing-side-nav" aria-label="Main navigation">
+            <button type="button" className={activeSideNav === "create" ? "active" : ""} aria-haspopup="dialog" onClick={() => {
+              setActiveSideNav("create");
+              setUploadModalOpen(true);
+            }}>
+              <span><Plus size={19} /></span><small>Create</small>
             </button>
-            <button
-              type="button"
-              className={view === "new" ? "active" : ""}
-              aria-pressed={view === "new"}
-              onClick={() => {
-                setError("");
-                setTemplateError("");
-                setView("new");
-              }}
-            >
-              <ImagePlus size={15} /> New canvas
+            <button type="button" className={activeSideNav === "home" ? "active" : ""} aria-current={activeSideNav === "home" ? "page" : undefined} onClick={() => navigateSide("home")}>
+              <span><House size={18} /></span><small>Home</small>
             </button>
-            <button
-              type="button"
-              className={view === "workspace" ? "active" : ""}
-              aria-pressed={view === "workspace"}
-              onClick={() => {
-                setView("workspace");
-                void onRefreshLibrary();
-              }}
-            >
-              <FolderOpen size={15} /> Workspace
-              {libraryItems.length > 0 && <span>{libraryItems.length}</span>}
+            <button type="button" className={activeSideNav === "templates" ? "active" : ""} aria-current={activeSideNav === "templates" ? "page" : undefined} onClick={() => navigateSide("templates")}>
+              <span><LayoutTemplate size={18} /></span><small>Templates</small>
             </button>
+            <div className="landing-side-profile" role="img" aria-label="Account profile: AR" title="Account profile">AR</div>
           </nav>
         )}
         {!workspaceOnly && view === "upload" ? (
@@ -313,16 +409,6 @@ export function UploadLanding({
               </>
             )}
 
-            <input
-              ref={fileInput}
-              hidden
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              onChange={(event) => {
-                void upload(event.currentTarget.files?.[0]);
-                event.currentTarget.value = "";
-              }}
-            />
             {error && (
               <p className="upload-error" role="alert">
                 {error}
@@ -339,16 +425,83 @@ export function UploadLanding({
             </div>
           </div>
         ) : !workspaceOnly && view === "new" ? (
-          <section className="new-canvas-picker" aria-label="Create a new canvas">
-            <header className="new-canvas-heading">
-              <div>
-                <span className="upload-eyebrow">A fresh start</span>
-                <h1>Choose a canvas</h1>
-                <p>Start with a blank page or an editable template.</p>
+          <section className={`new-canvas-picker${activeSideNav === "templates" ? " template-browse-view" : ""}${selectedTemplateCategory ? " category-filtered" : ""}`} aria-label={activeSideNav === "templates" ? "Browse templates" : "Create a new canvas"} ref={pickerRef}>
+            <header className="new-home-hero" ref={homeTop}>
+              {activeSideNav !== "templates" && (
+                <>
+                  <span className="upload-eyebrow">Your creative workspace</span>
+                  <h1>What will you create <em>today?</em></h1>
+                  <p>Start with a canvas, pick a format, or continue where you left off.</p>
+                </>
+              )}
+              <div className="template-search-row">
+                <label className="new-home-search">
+                  <Search size={19} aria-hidden="true" />
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder={activeSideNav === "templates" ? "Search templates" : "Search templates, formats, and designs"}
+                    aria-label={activeSideNav === "templates" ? "Search templates" : "Search templates, formats, and designs"}
+                  />
+                </label>
+                {activeSideNav === "templates" && selectedTemplateCategory && (
+                  <button type="button" className="template-category-back" aria-label="Back to categories" title="Back to categories" onClick={() => setSelectedTemplateCategory(null)}>
+                    <X size={17} />
+                  </button>
+                )}
               </div>
             </header>
 
-            <section className="blank-canvas-option" aria-labelledby="blank-canvas-title">
+            {activeSideNav === "templates" && !selectedTemplateCategory && (
+              <nav className="template-browse-filters" aria-label="Filter templates by type">
+                {TEMPLATE_QUICK_FILTERS.map(({ id, label, icon: Icon }) => (
+                  <button
+                    type="button"
+                    key={id}
+                    className={templateBrowseCategory === id ? "active" : ""}
+                    aria-pressed={templateBrowseCategory === id}
+                    onClick={() => {
+                      setTemplateBrowseCategory(templateBrowseCategory === id ? null : id);
+                      setSelectedTemplateCategory(null);
+                    }}
+                  >
+                    <Icon size={16} aria-hidden="true" /> {label}
+                  </button>
+                ))}
+              </nav>
+            )}
+
+            <section className="social-presets-section" aria-labelledby="social-presets-title">
+              <div className="social-presets-heading">
+                <div>
+                  <span className="upload-eyebrow">Quick start</span>
+                  <h2 id="social-presets-title">Create for a platform</h2>
+                </div>
+              </div>
+              <div className="social-platform-grid">
+                {matchingPlatforms.map((platform) => {
+                  const Icon = platformIcon[platform.icon];
+                  return (
+                    <button
+                      type="button"
+                      key={platform.id}
+                      className={`social-platform-card social-platform-${platform.id}`}
+                      onClick={() => {
+                        setPresetSearch("");
+                        setSelectedPlatform(platform.id);
+                      }}
+                      aria-label={`Browse ${platform.name} canvas presets`}
+                    >
+                      <span className="social-platform-orb"><Icon size={22} strokeWidth={1.8} /></span>
+                      <strong>{platform.name}</strong>
+                      <small>{platform.description}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="blank-canvas-option" aria-labelledby="blank-canvas-title" ref={blankCanvasSection}>
               <div className="blank-canvas-copy">
                 <div className="blank-canvas-icon" aria-hidden="true">
                   {orientation === "landscape"
@@ -392,34 +545,50 @@ export function UploadLanding({
               </button>
             </section>
 
-            <section className="social-presets-section" aria-labelledby="social-presets-title">
-              <div className="social-presets-heading">
+            <section className="new-home-recents" aria-labelledby="recent-designs-title">
+              <div className="home-section-heading">
                 <div>
-                  <span className="upload-eyebrow">Sized for your next post</span>
-                  <h2 id="social-presets-title">Social media</h2>
+                  <span className="upload-eyebrow">Pick up where you left off</span>
+                  <h2 id="recent-designs-title">Continue designing</h2>
                 </div>
+                {libraryItems.length > 5 && (
+                  <button type="button" className="home-see-all" onClick={() => {
+                    setSearch("");
+                    setView("workspace");
+                    void onRefreshLibrary();
+                  }}>See all</button>
+                )}
               </div>
-              <div className="social-platform-grid">
-                {SOCIAL_PLATFORMS.map((platform) => {
-                  const Icon = platformIcon[platform.icon];
-                  return (
-                    <button
-                      type="button"
-                      key={platform.id}
-                      className={`social-platform-card social-platform-${platform.id}`}
-                      onClick={() => {
-                        setPresetSearch("");
-                        setSelectedPlatform(platform.id);
-                      }}
-                      aria-label={`Browse ${platform.name} canvas presets`}
-                    >
-                      <span className="social-platform-orb"><Icon size={22} strokeWidth={1.8} /></span>
-                      <strong>{platform.name}</strong>
-                      <small>{platform.description}</small>
-                    </button>
-                  );
-                })}
-              </div>
+              {recentItems.length ? (
+                <div className="home-recent-grid">
+                  {recentItems.map((item) => {
+                    const previewUrl = getLibraryPreviewUrl(item);
+                    return (
+                      <button
+                        type="button"
+                        className="home-recent-card"
+                        key={item.id}
+                        onClick={() => onOpenDocument(item.id)}
+                        disabled={Boolean(openingDocumentId)}
+                        title={`Open ${item.name || "Untitled design"}`}
+                      >
+                        <span className="home-recent-preview">
+                          {previewUrl
+                            ? <img src={previewUrl} alt="" loading="lazy" />
+                            : <ImagePlus size={27} aria-hidden="true" />}
+                          {openingDocumentId === item.id && <LoaderCircle size={19} className="upload-spinner" />}
+                        </span>
+                        <strong>{item.name || "Untitled design"}</strong>
+                        <small>Edited {new Date(item.updated_at).toLocaleDateString()}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="home-recent-empty">
+                  {homeSearch ? "No recent designs match your search." : "Your recent designs will appear here."}
+                </p>
+              )}
             </section>
 
             {error && <p className="workspace-library-warning" role="alert">{error}</p>}
@@ -454,6 +623,11 @@ export function UploadLanding({
                                 <button type="button" className="social-preset-card" key={item.id} disabled={creatingCanvas} onClick={() => createPresetCanvas(item)} title={`Create ${item.name}, ${item.width} by ${item.height} pixels`}>
                                   <span className="social-preset-preview-wrap">
                                     <span className="social-preset-preview" style={{ aspectRatio: `${item.width} / ${item.height}` }}>
+                                      {item.width === item.height
+                                        ? <Square className="social-preset-shape-icon" size={22} strokeWidth={1.5} aria-hidden="true" />
+                                        : item.width > item.height
+                                          ? <RectangleHorizontal className="social-preset-shape-icon" size={22} strokeWidth={1.5} aria-hidden="true" />
+                                          : <RectangleVertical className="social-preset-shape-icon" size={22} strokeWidth={1.5} aria-hidden="true" />}
                                       {item.safeArea && <span className="social-preset-safe-area" style={{ width: `${item.safeArea.width / item.width * 100}%`, height: `${item.safeArea.height / item.height * 100}%` }} />}
                                     </span>
                                   </span>
@@ -490,15 +664,39 @@ export function UploadLanding({
             })()}
 
             <div className="template-picker-heading">
-              <div><span className="upload-eyebrow">Ready-made starting points</span><h2>Templates</h2></div>
-              {templateBusy && <span role="status"><LoaderCircle size={15} className="upload-spinner" /> Opening</span>}
+              <div>
+                {activeSideNav !== "templates" && <span className="upload-eyebrow">Ready-made starting points</span>}
+                <h2>{selectedTemplateCategory?.subcategory ?? "Templates for you"}</h2>
+              </div>
+              <div className="home-template-actions">
+                {templateBusy && <span role="status"><LoaderCircle size={15} className="upload-spinner" /> Opening</span>}
+                {!selectedTemplateCategory && matchingTemplates.length > 10 && (
+                  <button
+                    type="button"
+                    className="home-see-all"
+                    onClick={() => setVisibleTemplateCount((count) => count >= matchingTemplates.length ? 10 : matchingTemplates.length)}
+                  >
+                    {visibleTemplateCount >= matchingTemplates.length ? "See less" : "See all"}
+                  </button>
+                )}
+                <div className="home-category-controls">
+                  <button type="button" aria-label="Scroll templates left" title="Scroll templates left" onClick={() => templateRail.current?.scrollBy({ left: -420, behavior: "smooth" })}>
+                    <ChevronLeft size={18} />
+                  </button>
+                  <button type="button" aria-label="Scroll templates right" title="Scroll templates right" onClick={() => templateRail.current?.scrollBy({ left: 420, behavior: "smooth" })}>
+                    <ChevronRight size={18} />
+                  </button>
+                </div>
+              </div>
             </div>
             {(templateError || error) && <p className="workspace-library-warning" role="alert">{templateError || error}</p>}
             {templatesLoading ? (
               <div className="workspace-library-message" role="status"><LoaderCircle size={20} className="upload-spinner" /><span>Loading templates…</span></div>
+            ) : matchingTemplates.length === 0 ? (
+              <div className="workspace-library-message">No templates match this search.</div>
             ) : (
-              <div className="new-template-grid">
-                {templates.slice(0, visibleTemplateCount).map((template) => (
+              <div className={`new-template-grid${visibleTemplateCount > 10 ? " expanded" : ""}`} ref={templateRail}>
+                {matchingTemplates.slice(0, selectedTemplateCategory ? matchingTemplates.length : visibleTemplateCount).map((template) => (
                   <button
                     type="button"
                     key={template.id}
@@ -518,15 +716,44 @@ export function UploadLanding({
                 ))}
               </div>
             )}
-            {!templatesLoading && templates.length > 10 && (
-              <button
-                type="button"
-                className="template-show-more"
-                onClick={() => setVisibleTemplateCount((count) => count >= templates.length ? 10 : Math.min(count + 10, templates.length))}
-              >
-                {visibleTemplateCount >= templates.length ? "See less" : "See more"}
-              </button>
-            )}
+            {!selectedTemplateCategory && <section className="home-categories" aria-labelledby="home-categories-title">
+              <div className="home-section-heading">
+                <div>
+                  <span className="upload-eyebrow">Find a starting point</span>
+                  <h2 id="home-categories-title">Browse template categories</h2>
+                </div>
+                <div className="home-category-controls">
+                  <button type="button" aria-label="Scroll categories left" title="Scroll categories left" onClick={() => categoryRail.current?.scrollBy({ left: -280, behavior: "smooth" })}>
+                    <ChevronLeft size={18} />
+                  </button>
+                  <button type="button" aria-label="Scroll categories right" title="Scroll categories right" onClick={() => categoryRail.current?.scrollBy({ left: 280, behavior: "smooth" })}>
+                    <ChevronRight size={18} />
+                  </button>
+                </div>
+              </div>
+              <div className="home-category-track" ref={categoryRail}>
+                {HOME_TEMPLATE_CATEGORIES.map((category, index) => {
+                  const preview = templates.find((template) =>
+                    template.category === category.categoryId && template.subcategory === category.subcategory,
+                  );
+                  return (
+                    <button
+                      type="button"
+                      key={category.id}
+                      className={`home-category-card home-category-tone-${index % 6}`}
+                      onClick={() => navigateToTemplateCategory(category)}
+                    >
+                      <span className="home-category-name">{category.subcategory}</span>
+                      <span className="home-category-art">
+                        {preview
+                          ? <img src={preview.thumbnail} alt="" loading="lazy" />
+                          : <ImagePlus size={23} aria-hidden="true" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>}
           </section>
         ) : (
           <section
@@ -590,41 +817,44 @@ export function UploadLanding({
                     {libraryError}
                   </p>
                 )}
-                {matchingItems.map((item) => (
-                  <button
-                    type="button"
-                    className={`workspace-image-item${openingDocumentId === item.id ? " opening" : ""}`}
-                    key={item.id}
-                    onClick={() => onOpenDocument(item.id)}
-                    disabled={Boolean(openingDocumentId)}
-                    title={`Open ${item.name}`}
-                  >
-                    <span className="workspace-image-preview">
-                      {item.imageUrl
-                        ? <img src={item.imageUrl} alt="" loading="lazy" />
-                        : <ImagePlus size={24} aria-hidden="true" />}
-                      {openingDocumentId === item.id && (
-                        <span className="workspace-image-opening">
-                          <LoaderCircle size={18} />
-                        </span>
-                      )}
-                    </span>
-                    <span className="workspace-image-meta">
-                      <strong>{item.name || "Untitled image"}</strong>
-                      <small className="workspace-image-path">
-                        {item.storage_bucket}/{item.storage_path}
-                      </small>
-                      {item.storageOnly && (
-                        <small className="workspace-storage-only-label">
-                          Original only · saved edits unavailable
+                {matchingItems.map((item) => {
+                  const previewUrl = getLibraryPreviewUrl(item);
+                  return (
+                    <button
+                      type="button"
+                      className={`workspace-image-item${openingDocumentId === item.id ? " opening" : ""}`}
+                      key={item.id}
+                      onClick={() => onOpenDocument(item.id)}
+                      disabled={Boolean(openingDocumentId)}
+                      title={`Open ${item.name}`}
+                    >
+                      <span className="workspace-image-preview">
+                        {previewUrl
+                          ? <img src={previewUrl} alt="" loading="lazy" />
+                          : <ImagePlus size={24} aria-hidden="true" />}
+                        {openingDocumentId === item.id && (
+                          <span className="workspace-image-opening">
+                            <LoaderCircle size={18} />
+                          </span>
+                        )}
+                      </span>
+                      <span className="workspace-image-meta">
+                        <strong>{item.name || "Untitled image"}</strong>
+                        <small className="workspace-image-path">
+                          {item.storage_bucket}/{item.storage_path}
                         </small>
-                      )}
-                      <small>
-                        Updated {new Date(item.updated_at).toLocaleDateString()}
-                      </small>
-                    </span>
-                  </button>
-                ))}
+                        {item.storageOnly && (
+                          <small className="workspace-storage-only-label">
+                            Original only · saved edits unavailable
+                          </small>
+                        )}
+                        <small>
+                          Updated {new Date(item.updated_at).toLocaleDateString()}
+                        </small>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </section>
@@ -636,10 +866,82 @@ export function UploadLanding({
           </p>
         )}
       </div>
-      <footer className="upload-landing-footer">
+      <footer className={`upload-landing-footer${!workspaceOnly ? " has-side-nav" : ""}`}>
         <span>PHOTO EDITING STUDIO</span>
         <span>Make room for a little imagination.</span>
       </footer>
+      {uploadModalOpen && !workspaceOnly && (
+        <div
+          className="modal-backdrop upload-start-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeUploadModal();
+            }
+          }}
+        >
+          <section
+            className={`upload-dropzone upload-start-modal${dragging ? " is-dragging" : ""}${busy ? " is-loading" : ""}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="upload-modal-title"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") closeUploadModal();
+            }}
+            onDragEnter={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setDragging(true);
+            }}
+            onDragOver={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setDragging(true);
+            }}
+            onDragLeave={(event) => {
+              event.stopPropagation();
+              if (event.currentTarget === event.target) setDragging(false);
+            }}
+            onDrop={handleDrop}
+          >
+            <button
+              type="button"
+              className="upload-modal-close"
+              autoFocus
+              aria-label="Close upload dialog"
+              title="Close"
+              onClick={closeUploadModal}
+            >
+              <X size={19} />
+            </button>
+            <div className="upload-art" aria-hidden="true">
+              {busy && progress >= 100 ? <Check size={30} /> : busy ? <LoaderCircle className="upload-spinner" size={30} /> : <ImagePlus size={30} strokeWidth={1.5} />}
+            </div>
+            <span className="upload-eyebrow">A new canvas</span>
+            <h1 id="upload-modal-title">
+              {restoring ? "Opening shared document" : busy ? "Preparing your image" : dragging ? "Drop to open your image" : "Start with a photo"}
+            </h1>
+            <p className="upload-description">
+              {restoring ? "Loading the original image and saved canvas…" : busy ? "Reading and preparing the image on this device." : "Bring an image into the studio, then make it yours."}
+            </p>
+            {busy ? (
+              <div className="upload-progress-block" role="status" aria-live="polite">
+                <div className="upload-progress-label"><span>{progress >= 100 ? "Image ready" : "Loading image"}</span><strong>{progress}%</strong></div>
+                <div className="upload-progress-track" role="progressbar" aria-label="Image loading progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span style={{ width: `${progress}%` }} /></div>
+              </div>
+            ) : (
+              <>
+                <button type="button" className="upload-primary-button" disabled={restoring} onClick={() => fileInput.current?.click()}>
+                  <Upload size={17} /> Choose an image
+                </button>
+                <span className="upload-drop-hint">or drop it anywhere in this frame</span>
+              </>
+            )}
+            {error && <p className="upload-error" role="alert">{error}</p>}
+            <div className="upload-file-meta"><span>PNG</span><i /><span>JPG</span><i /><span>WEBP</span><i /><span>UP TO 30 MB</span></div>
+          </section>
+        </div>
+      )}
     </section>
   );
 }
