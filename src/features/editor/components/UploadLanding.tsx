@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import {
   Check,
   AtSign,
@@ -134,6 +134,10 @@ export function UploadLanding({
   const [selectedTemplateCategory, setSelectedTemplateCategory] = useState<{ categoryId: string; subcategory: string } | null>(null);
   const [templateBrowseCategory, setTemplateBrowseCategory] = useState<string | null>(null);
   const { templates, loading: templatesLoading, applyTemplateToNewCanvas, busy: templateBusy } = useTemplateFeature();
+
+  useEffect(() => {
+    if (!workspaceOnly && view === "new") void onRefreshLibrary();
+  }, [onRefreshLibrary, view, workspaceOnly]);
 
   const platformIcon = {
     message: MessageCircle,
