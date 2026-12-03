@@ -10,6 +10,7 @@ import {
   assertCanvasDocumentsAvailable,
   createBlankCanvasDocument,
   createCanvasDocument,
+  deleteCanvasDocument,
   listCanvasDocuments,
   listOriginalImagesFromStorage,
   openCanvasDocument,
@@ -349,6 +350,11 @@ export function useCanvasCollaboration({
   const openWorkspace = useCallback(() => {
     setWorkspaceOpen(true);
     if (!storageFallbackRef.current) void refreshLibrary();
+  }, [refreshLibrary]);
+
+  const deleteDocument = useCallback(async (documentId: string, storageOnly = false) => {
+    await deleteCanvasDocument(documentId, storageOnly);
+    await refreshLibrary(true);
   }, [refreshLibrary]);
 
   useEffect(() => {
@@ -1653,6 +1659,7 @@ export function useCanvasCollaboration({
     closeWorkspace: () => setWorkspaceOpen(false),
     enabled: isSupabaseConfigured,
     openDocument,
+    deleteDocument,
     createNewWorkspaceFromCanvas,
     createBlankWorkspace,
     createFromUpload,

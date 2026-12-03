@@ -1983,6 +1983,7 @@ export function EditorWorkspace({
                 libraryLoading={collaboration.libraryLoading}
                 libraryError={collaboration.libraryError}
                 onRefreshLibrary={collaboration.refreshLibrary}
+                onDeleteDocument={collaboration.deleteDocument}
                 onCreateBlankCanvas={createBlankWorkspace}
                 onOpenDocument={(documentId) => {
                   void collaboration
@@ -2017,6 +2018,7 @@ export function EditorWorkspace({
                   libraryLoading={collaboration.libraryLoading}
                   libraryError={collaboration.libraryError}
                   onRefreshLibrary={collaboration.refreshLibrary}
+                  onDeleteDocument={collaboration.deleteDocument}
                   onCreateBlankCanvas={createBlankWorkspace}
                   onOpenDocument={(documentId) => {
                     void collaboration

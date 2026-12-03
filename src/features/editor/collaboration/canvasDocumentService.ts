@@ -292,6 +292,64 @@ export async function listOriginalImagesFromStorage(): Promise<
     .sort((left: any, right: any) => right.updated_at.localeCompare(left.updated_at));
 }
 
+async function listCanvasStoragePaths(bucket: string, directory: string): Promise<string[]> {
+  const storage = getSupabaseClient().storage.from(bucket);
+  const { data, error } = await storage.list(directory, { limit: 1000 });
+  if (error) throw error;
+
+  const nestedPaths = await Promise.all((data ?? []).map(async (entry) => {
+    const path = `${directory}/${entry.name}`;
+    return entry.id ? [path] : listCanvasStoragePaths(bucket, path);
+  }));
+  return nestedPaths.flat();
+}
+
+export async function deleteCanvasDocument(documentId: string, storageOnly = false) {
+  const supabase = getSupabaseClient();
+  let document: { workspace_id: string; storage_bucket: string } | null = null;
+
+  if (!storageOnly) {
+    const { data, error } = await supabase
+      .from("canvas_documents")
+      .select("workspace_id,storage_bucket")
+      .eq("id", documentId)
+      .maybeSingle();
+    if (error) throw error;
+    document = data;
+  }
+
+  const bucket = document?.storage_bucket || CANVAS_STORAGE_BUCKET;
+  const storagePaths = await listCanvasStoragePaths(bucket, documentId);
+  for (let index = 0; index < storagePaths.length; index += 100) {
+    const { error } = await supabase.storage
+      .from(bucket)
+      .remove(storagePaths.slice(index, index + 100));
+    if (error) throw error;
+  }
+
+  if (!document) return;
+
+  const { error: deleteError } = await supabase
+    .from("canvas_documents")
+    .delete()
+    .eq("id", documentId);
+  if (deleteError) throw deleteError;
+
+  const { count, error: countError } = await supabase
+    .from("canvas_documents")
+    .select("id", { count: "exact", head: true })
+    .eq("workspace_id", document.workspace_id);
+  if (countError) throw countError;
+
+  if (count === 0) {
+    const { error: workspaceError } = await supabase
+      .from("canvas_workspaces")
+      .delete()
+      .eq("id", document.workspace_id);
+    if (workspaceError) throw workspaceError;
+  }
+}
+
 export async function saveCanvasDocument(
   documentId: string,
   document: CanvasDocumentState,

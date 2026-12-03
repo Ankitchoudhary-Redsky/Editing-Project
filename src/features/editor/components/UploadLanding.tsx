@@ -21,6 +21,7 @@ import {
   Search,
   Square,
   Share2,
+  Trash2,
   Upload,
   UsersRound,
   Video,
@@ -84,6 +85,7 @@ type UploadLandingProps = {
   libraryLoading: boolean;
   libraryError: string;
   onRefreshLibrary: (force?: boolean) => void;
+  onDeleteDocument: (documentId: string, storageOnly: boolean) => Promise<void>;
   onOpenDocument: (documentId: string) => void;
   onCreateBlankCanvas: (width: number, height: number) => Promise<unknown>;
   openingDocumentId: string;
@@ -101,6 +103,7 @@ export function UploadLanding({
   libraryLoading,
   libraryError,
   onRefreshLibrary,
+  onDeleteDocument,
   onOpenDocument,
   onCreateBlankCanvas,
   openingDocumentId,
@@ -118,6 +121,8 @@ export function UploadLanding({
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
+  const [deleteError, setDeleteError] = useState("");
+  const [deletingDocumentId, setDeletingDocumentId] = useState("");
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [view, setView] = useState<"upload" | "new" | "workspace">(initialView);
   const [activeSideNav, setActiveSideNav] = useState<"create" | "home" | "templates" | null>("home");
@@ -131,6 +136,7 @@ export function UploadLanding({
   const [customHeight, setCustomHeight] = useState("800");
   const [customUnit, setCustomUnit] = useState<"px" | "in" | "cm">("px");
   const [visibleTemplateCount, setVisibleTemplateCount] = useState(10);
+  const [showAllHomeCategories, setShowAllHomeCategories] = useState(false);
   const [selectedTemplateCategory, setSelectedTemplateCategory] = useState<{ categoryId: string; subcategory: string } | null>(null);
   const [templateBrowseCategory, setTemplateBrowseCategory] = useState<string | null>(null);
   const { templates, loading: templatesLoading, applyTemplateToNewCanvas, busy: templateBusy } = useTemplateFeature();
@@ -182,6 +188,22 @@ export function UploadLanding({
     void createCanvas(item.width, item.height);
   };
 
+  const deleteRecentItem = async (item: CanvasLibraryItem) => {
+    if (deletingDocumentId) return;
+    const name = item.name || "Untitled design";
+    if (!window.confirm(`Permanently delete "${name}" and its stored image?`)) return;
+    setDeletingDocumentId(item.id);
+    setDeleteError("");
+    try {
+      await onDeleteDocument(item.id, Boolean(item.storageOnly));
+    } catch (deleteFailure) {
+      setDeleteError(deleteFailure instanceof Error ? deleteFailure.message : "The design could not be deleted.");
+      void onRefreshLibrary(true);
+    } finally {
+      setDeletingDocumentId("");
+    }
+  };
+
   const navigateSide = (destination: "home" | "templates") => {
     setActiveSideNav(destination);
     setView("new");
@@ -228,6 +250,15 @@ export function UploadLanding({
         && template.subcategory === selectedTemplateCategory.subcategory
       ));
   });
+  const visibleHomeTemplateCategories = HOME_TEMPLATE_CATEGORIES.filter((category) =>
+    !homeSearch
+    || category.subcategory.toLowerCase().includes(homeSearch)
+    || templates.some((template) =>
+      template.category === category.categoryId
+      && template.subcategory === category.subcategory
+      && `${template.name} ${template.orientation}`.toLowerCase().includes(homeSearch),
+    ),
+  );
   const recentItems = libraryItems
     .filter((item) => `${item.name} ${item.storage_path}`.toLowerCase().includes(homeSearch))
     .slice(0, 5);
@@ -431,13 +462,9 @@ export function UploadLanding({
         ) : !workspaceOnly && view === "new" ? (
           <section className={`new-canvas-picker${activeSideNav === "templates" ? " template-browse-view" : ""}${selectedTemplateCategory ? " category-filtered" : ""}`} aria-label={activeSideNav === "templates" ? "Browse templates" : "Create a new canvas"} ref={pickerRef}>
             <header className="new-home-hero" ref={homeTop}>
-              {activeSideNav !== "templates" && (
-                <>
-                  <span className="upload-eyebrow">Your creative workspace</span>
-                  <h1>What will you create <em>today?</em></h1>
-                  <p>Start with a canvas, pick a format, or continue where you left off.</p>
-                </>
-              )}
+              <span className="upload-eyebrow">{activeSideNav === "templates" ? "Your creative templates" : "Your creative workspace"}</span>
+              <h1>What will you create <em>today?</em></h1>
+              <p>Start with a canvas, pick a format, or continue where you left off.</p>
               <div className="template-search-row">
                 <label className="new-home-search">
                   <Search size={19} aria-hidden="true" />
@@ -568,23 +595,36 @@ export function UploadLanding({
                   {recentItems.map((item) => {
                     const previewUrl = getLibraryPreviewUrl(item);
                     return (
-                      <button
-                        type="button"
-                        className="home-recent-card"
-                        key={item.id}
-                        onClick={() => onOpenDocument(item.id)}
-                        disabled={Boolean(openingDocumentId)}
-                        title={`Open ${item.name || "Untitled design"}`}
-                      >
-                        <span className="home-recent-preview">
-                          {previewUrl
-                            ? <img src={previewUrl} alt="" loading="lazy" />
-                            : <ImagePlus size={27} aria-hidden="true" />}
-                          {openingDocumentId === item.id && <LoaderCircle size={19} className="upload-spinner" />}
-                        </span>
-                        <strong>{item.name || "Untitled design"}</strong>
-                        <small>Edited {new Date(item.updated_at).toLocaleDateString()}</small>
-                      </button>
+                      <article className="home-recent-card" key={item.id}>
+                        <button
+                          type="button"
+                          className="home-recent-open"
+                          onClick={() => onOpenDocument(item.id)}
+                          disabled={Boolean(openingDocumentId) || Boolean(deletingDocumentId)}
+                          title={`Open ${item.name || "Untitled design"}`}
+                        >
+                          <span className="home-recent-preview">
+                            {previewUrl
+                              ? <img src={previewUrl} alt="" loading="lazy" />
+                              : <ImagePlus size={27} aria-hidden="true" />}
+                            {openingDocumentId === item.id && <LoaderCircle size={19} className="upload-spinner" />}
+                          </span>
+                          <strong>{item.name || "Untitled design"}</strong>
+                          <small>Edited {new Date(item.updated_at).toLocaleDateString()}</small>
+                        </button>
+                        <button
+                          type="button"
+                          className="home-recent-delete"
+                          aria-label={`Delete ${item.name || "Untitled design"}`}
+                          title="Delete design and stored image"
+                          disabled={Boolean(deletingDocumentId) || Boolean(openingDocumentId)}
+                          onClick={() => void deleteRecentItem(item)}
+                        >
+                          {deletingDocumentId === item.id
+                            ? <LoaderCircle size={16} className="upload-spinner" />
+                            : <Trash2 size={16} />}
+                        </button>
+                      </article>
                     );
                   })}
                 </div>
@@ -593,6 +633,7 @@ export function UploadLanding({
                   {homeSearch ? "No recent designs match your search." : "Your recent designs will appear here."}
                 </p>
               )}
+              {deleteError && <p className="workspace-library-warning" role="alert">{deleteError}</p>}
             </section>
 
             {error && <p className="workspace-library-warning" role="alert">{error}</p>}
@@ -726,17 +767,31 @@ export function UploadLanding({
                   <span className="upload-eyebrow">Find a starting point</span>
                   <h2 id="home-categories-title">Browse template categories</h2>
                 </div>
-                <div className="home-category-controls">
-                  <button type="button" aria-label="Scroll categories left" title="Scroll categories left" onClick={() => categoryRail.current?.scrollBy({ left: -280, behavior: "smooth" })}>
-                    <ChevronLeft size={18} />
-                  </button>
-                  <button type="button" aria-label="Scroll categories right" title="Scroll categories right" onClick={() => categoryRail.current?.scrollBy({ left: 280, behavior: "smooth" })}>
-                    <ChevronRight size={18} />
-                  </button>
+                <div className="home-category-heading-actions">
+                  {(showAllHomeCategories || visibleHomeTemplateCategories.length > 6) && (
+                    <button
+                      type="button"
+                      className="home-see-all"
+                      aria-expanded={showAllHomeCategories}
+                      onClick={() => setShowAllHomeCategories((showAll) => !showAll)}
+                    >
+                      {showAllHomeCategories ? "See less" : "See all"}
+                    </button>
+                  )}
+                  {!showAllHomeCategories && (
+                    <div className="home-category-controls">
+                      <button type="button" aria-label="Scroll categories left" title="Scroll categories left" onClick={() => categoryRail.current?.scrollBy({ left: -280, behavior: "smooth" })}>
+                        <ChevronLeft size={18} />
+                      </button>
+                      <button type="button" aria-label="Scroll categories right" title="Scroll categories right" onClick={() => categoryRail.current?.scrollBy({ left: 280, behavior: "smooth" })}>
+                        <ChevronRight size={18} />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
-              <div className="home-category-track" ref={categoryRail}>
-                {HOME_TEMPLATE_CATEGORIES.map((category, index) => {
+              <div className={`home-category-track${showAllHomeCategories ? " expanded" : ""}`} ref={categoryRail}>
+                {visibleHomeTemplateCategories.map((category, index) => {
                   const preview = templates.find((template) =>
                     template.category === category.categoryId && template.subcategory === category.subcategory,
                   );
@@ -757,6 +812,9 @@ export function UploadLanding({
                   );
                 })}
               </div>
+              {homeSearch && visibleHomeTemplateCategories.length === 0 && (
+                <p className="home-recent-empty">No template categories match your search.</p>
+              )}
             </section>}
           </section>
         ) : (
