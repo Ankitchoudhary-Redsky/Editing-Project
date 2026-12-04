@@ -442,3 +442,18 @@ export async function saveCanvasDocument(
     throw new Error("The document version changed before this save completed.");
   return row as unknown as CanvasDocumentSaveResult;
 }
+
+export async function renameCanvasWorkspace(workspaceId: string, name: string) {
+  const supabase = getSupabaseClient();
+  const { error: documentsError } = await supabase
+    .from("canvas_documents")
+    .update({ name })
+    .eq("workspace_id", workspaceId);
+  if (documentsError) throw documentsError;
+
+  const { error: workspaceError } = await supabase
+    .from("canvas_workspaces")
+    .update({ name, updated_at: new Date().toISOString() })
+    .eq("id", workspaceId);
+  if (workspaceError) throw workspaceError;
+}

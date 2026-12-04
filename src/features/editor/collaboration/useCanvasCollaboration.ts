@@ -16,6 +16,7 @@ import {
   listCanvasDocuments,
   listOriginalImagesFromStorage,
   openCanvasDocument,
+  renameCanvasWorkspace,
   saveCanvasDocument,
   type CanvasDocument,
   type CanvasDocumentSaveResult,
@@ -98,6 +99,7 @@ type UseCanvasCollaborationOptions = {
   pagesVersion: number;
   userEditedBeforeDraftLoadRef: MutableRefObject<boolean>;
   setDimensions: (dimensions: { width: number; height: number }) => void;
+  resizeDisplay: () => void;
   setImageThumbnail: (thumbnail: string) => void;
   setHasDocument: (hasDocument: boolean) => void;
   setHasImage: (hasImage: boolean) => void;
@@ -300,6 +302,7 @@ export function useCanvasCollaboration({
   pagesVersion,
   userEditedBeforeDraftLoadRef,
   setDimensions,
+  resizeDisplay,
   setImageThumbnail,
   setHasDocument,
   setHasImage,
@@ -442,6 +445,26 @@ export function useCanvasCollaboration({
     await deleteCanvasDocument(documentId, storageOnly);
     await refreshLibrary(true);
   }, [refreshLibrary]);
+
+  const renameWorkspace = useCallback(async (name: string) => {
+    const workspaceId = workspaceIdRef.current;
+    const normalizedName = name.trim();
+    if (
+      !normalizedName ||
+      !workspaceId ||
+      !isSupabaseConfigured ||
+      storageOnlySessionRef.current
+    ) return;
+
+    await renameCanvasWorkspace(workspaceId, normalizedName);
+    if (documentRef.current)
+      documentRef.current = { ...documentRef.current, name: normalizedName };
+    setLibraryItems((items) => items.map((item) =>
+      item.workspace_id === workspaceId
+        ? { ...item, name: normalizedName }
+        : item,
+    ));
+  }, []);
 
   useEffect(() => {
     try {
@@ -619,6 +642,7 @@ export function useCanvasCollaboration({
         }
         canvas.requestRenderAll();
         setDimensions({ width: state.width, height: state.height });
+        resizeDisplay();
         imageObjectRef.current = originalImage ?? null;
         setHasDocument(hasCanvasDocument(canvas));
         setHasImage(Boolean(originalImage));
@@ -695,6 +719,7 @@ export function useCanvasCollaboration({
       historyVersion,
       imageObjectRef,
       initializeHistory,
+      resizeDisplay,
       setDimensions,
       setImageThumbnail,
       setHasImage,
@@ -853,6 +878,7 @@ export function useCanvasCollaboration({
         setDocumentId("");
         setProjectName(item.name);
         setDimensions({ width, height });
+        resizeDisplay();
         setHasDocument(true);
         setHasImage(true);
         setImageThumbnail(
@@ -884,6 +910,7 @@ export function useCanvasCollaboration({
       imageObjectRef,
       imageSourceRef,
       initializeHistory,
+      resizeDisplay,
       setDimensions,
       setHasDocument,
       setHasImage,
@@ -1897,6 +1924,7 @@ export function useCanvasCollaboration({
     closeWorkspace: () => setWorkspaceOpen(false),
     enabled: isSupabaseConfigured,
     openDocument,
+    renameWorkspace,
     deleteDocument,
     createNewWorkspaceFromCanvas,
     createBlankWorkspace,

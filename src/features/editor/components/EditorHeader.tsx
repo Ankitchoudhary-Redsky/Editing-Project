@@ -114,8 +114,17 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
     if (feature.tool === "crop") tools.beginCrop()
   }
   const finishRenaming = () => {
-    if (!project.name.trim()) project.setName("Untitled");
+    if (!project.isRenaming) return;
+    const name = project.name.trim() || "Untitled";
+    project.setName(name);
     project.setIsRenaming(false);
+    void collaboration.renameWorkspace(name).catch((error: unknown) => {
+      tools.setNotice(
+        error instanceof Error
+          ? `Project name could not be saved. ${error.message}`
+          : "Project name could not be saved.",
+      );
+    });
   };
   const leaveEditor = async () => {
     try {

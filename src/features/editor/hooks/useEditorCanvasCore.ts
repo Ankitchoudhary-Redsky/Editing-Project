@@ -39,22 +39,13 @@ function applySelectionControlStyle(canvas: Canvas, object: FabricObject) {
     object.cornerStyle !== selectionStyle.cornerStyle ||
     object.transparentCorners !== selectionStyle.transparentCorners ||
     object.hasBorders !== true ||
-    object.hasControls !== true
+    object.hasControls !== false
   ) {
     object.set({
       ...selectionStyle,
       hasBorders: false,
-      hasControls: true,
+      hasControls: false,
       drawBordersInFront: true,
-    });
-    object.setControlsVisibility({
-      tl: true,
-      mt: true,
-      tr: true,
-      ml: true,
-      mtr: false,
-      mb: true,
-      br: true,
     });
     return true;
   }

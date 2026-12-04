@@ -80,6 +80,7 @@ export function useEditorApplicationController({
     pagesVersion: pages.version,
     userEditedBeforeDraftLoadRef,
     setDimensions: ui.setDimensions,
+    resizeDisplay,
     setImageThumbnail: ui.setImageThumbnail,
     setHasDocument: ui.setHasDocument,
     setHasImage: ui.setHasImage,
