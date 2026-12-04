@@ -205,13 +205,16 @@ export function useObjectEditing({
     const active = canvas?.getActiveObject();
     if (!canvas || !active) return;
     if (active.get("layerLocked") === true) return;
-    if (active === imageObjectRef.current) {{
+    if (active === imageObjectRef.current) {
       canvas
         .getObjects()
         .filter((object) => object.get("name") === "editor-frame-overlay")
         .forEach((object) => canvas.remove(object));
+      if (canvas.getObjects().every((object) => object === active)) {
+        canvas.backgroundColor = "#ffffff";
+      }
       imageObjectRef.current = null;
-    };}
+    }
     const shapeId = active.get('shapeId')
     if (shapeId) {
       const linkedObjects = canvas.getObjects().filter((object) =>

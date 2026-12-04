@@ -208,11 +208,11 @@ export function useCanvasTransforms({
         object.setCoords();
       });
     }
-    canvas.setDimensions({ width: DEFAULT_PAGE_WIDTH, height: DEFAULT_PAGE_HEIGHT });
+    canvas.setDimensions({ width, height });
     canvas.requestRenderAll();
-    setDimensions({ width: DEFAULT_PAGE_WIDTH, height: DEFAULT_PAGE_HEIGHT });
-    setResizeWidth(DEFAULT_PAGE_WIDTH);
-    setResizeHeight(DEFAULT_PAGE_HEIGHT);
+    setDimensions({ width, height });
+    setResizeWidth(width);
+    setResizeHeight(height);
     recordHistory(true);
     resizeDisplay();
   };

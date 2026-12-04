@@ -6,6 +6,7 @@ import {
   uploadOriginalImage,
 } from "./canvasStorageService";
 import { getSupabaseClient } from "./supabaseClient";
+import type { PersistedEditorPages } from "../model/types";
 
 export type CanvasDocument = {
   // [x: string]: string;
@@ -28,7 +29,15 @@ export type CanvasDocumentSaveResult = Pick<
 export type CanvasLibraryItem = Pick<
   CanvasDocument,
   "id" | "name" | "storage_path" | "storage_bucket" | "updated_at"
-> & { imageUrl: string; storageOnly?: boolean };
+> & {
+  workspace_id?: string;
+  created_at?: string;
+  imageUrl: string;
+  pagePreviews?: string[];
+  pageDocumentIds?: string[];
+  pageCount?: number;
+  storageOnly?: boolean;
+};
 
 export type CanvasDocumentState = {
   width: number;
@@ -36,6 +45,7 @@ export type CanvasDocumentState = {
   scene: Record<string, unknown>;
   originalImageObjectId: string;
   tombstones: Array<{ objectId: string; timestamp: string; clientId: string }>;
+  pages?: PersistedEditorPages;
 };
 
 export type NewCanvasDocument = {
@@ -80,6 +90,61 @@ async function getScenePreviewUrl(documentRecord: CanvasDocument) {
   } finally {
     await previewCanvas.dispose();
   }
+}
+
+export function getPagePreviewUrls(savedPages: PersistedEditorPages | undefined, fallbackPreview: string) {
+  if (!savedPages) return [fallbackPreview];
+
+  const pageItems = Array.isArray(savedPages.items) ? savedPages.items : [];
+  const validIds = new Set<number | null>([null, ...pageItems.map((page) => page.id)]);
+  const orderedIds = Array.isArray(savedPages.pageOrder)
+    ? savedPages.pageOrder.filter((id): id is number | null => validIds.has(id))
+    : [null, ...pageItems.map((page) => page.id)];
+  if (!orderedIds.includes(null)) orderedIds.unshift(null);
+  pageItems.forEach((page) => {
+    if (!orderedIds.includes(page.id)) orderedIds.push(page.id);
+  });
+
+  const uniqueIds = orderedIds.filter((id, index) => orderedIds.indexOf(id) === index);
+  return uniqueIds.map((id) => {
+    if (id === null) return savedPages.pageOnePreview || (savedPages.activeId === null ? fallbackPreview : "");
+    const page = pageItems.find((item) => item.id === id);
+    return page?.preview || (savedPages.activeId === id ? fallbackPreview : "");
+  });
+}
+
+export function groupCanvasDocumentsByWorkspace(
+  documents: CanvasLibraryItem[],
+): CanvasLibraryItem[] {
+  const workspaceGroups = new Map<string, CanvasLibraryItem[]>();
+  for (const document of documents) {
+    const workspaceId = document.workspace_id || document.id;
+    const group = workspaceGroups.get(workspaceId) ?? [];
+    group.push(document);
+    workspaceGroups.set(workspaceId, group);
+  }
+
+  return [...workspaceGroups.values()].map((group) => {
+    const latestDocument = group[0];
+    const pages = group.flatMap((document) => {
+      const previews = document.pagePreviews?.length
+        ? document.pagePreviews
+        : [document.imageUrl];
+      const documentIds = document.pageDocumentIds?.length === previews.length
+        ? document.pageDocumentIds
+        : previews.map(() => document.id);
+      return previews.map((previewUrl, index) => ({
+        previewUrl,
+        documentId: documentIds[index],
+      }));
+    });
+    return {
+      ...latestDocument,
+      pagePreviews: pages.map((page) => page.previewUrl),
+      pageDocumentIds: pages.map((page) => page.documentId),
+      pageCount: pages.length,
+    };
+  });
 }
 
 export async function assertCanvasDocumentsAvailable() {
@@ -219,7 +284,7 @@ export async function listCanvasDocuments(): Promise<CanvasLibraryItem[]> {
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from("canvas_documents")
-    .select("id,name,storage_path,storage_bucket,updated_at,document")
+    .select("id,workspace_id,name,storage_path,storage_bucket,created_at,updated_at,document")
     .order("updated_at", { ascending: false })
     .limit(100);
   console.log("listCanvasDocuments count:", data?.length ?? 0);
@@ -233,20 +298,27 @@ export async function listCanvasDocuments(): Promise<CanvasLibraryItem[]> {
     });
     throw error;
   }
-  return Promise.all((data ?? []).map(async (document: any) => {
+  const documents = await Promise.all((data ?? []).map(async (document: any) => {
     const item = document as CanvasDocument;
+    const scenePreviewUrl = await getScenePreviewUrl(item);
+    const pagePreviews = getPagePreviewUrls(item.document?.pages, scenePreviewUrl);
     return {
       id: item.id,
       workspace_id: item.workspace_id,
       name: item.name,
       storage_path: item.storage_path,
       storage_bucket: item.storage_bucket,
+      created_at: item.created_at,
       updated_at: item.updated_at,
-      imageUrl: item.storage_path
+      imageUrl: scenePreviewUrl || (item.storage_path
         ? getCanvasAssetUrl(item.storage_path, item.storage_bucket)
-        : await getScenePreviewUrl(item),
+        : ""),
+      pagePreviews,
+      pageCount: pagePreviews.length,
     };
   }));
+
+  return groupCanvasDocumentsByWorkspace(documents);
 }
 
 export async function listOriginalImagesFromStorage(): Promise<

@@ -123,6 +123,7 @@ export function UploadLanding({
   const [error, setError] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [deletingDocumentId, setDeletingDocumentId] = useState("");
+  const [recentPageIndexes, setRecentPageIndexes] = useState<Record<string, number>>({});
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [view, setView] = useState<"upload" | "new" | "workspace">(initialView);
   const [activeSideNav, setActiveSideNav] = useState<"create" | "home" | "templates" | null>("home");
@@ -594,24 +595,52 @@ export function UploadLanding({
                 <div className="home-recent-grid">
                   {recentItems.map((item) => {
                     const previewUrl = getLibraryPreviewUrl(item);
+                    const pagePreviews = item.pagePreviews?.length ? item.pagePreviews : [previewUrl];
+                    console.log("pagePreviews", pagePreviews, recentPageIndexes[item.id], item.id);
+                    const pageIndex = Math.min(recentPageIndexes[item.id] ?? 0, pagePreviews.length - 1);
                     return (
                       <article className="home-recent-card" key={item.id}>
                         <button
                           type="button"
                           className="home-recent-open"
-                          onClick={() => onOpenDocument(item.id)}
+                          onClick={() => onOpenDocument(item.pageDocumentIds?.[pageIndex] ?? item.id)}
                           disabled={Boolean(openingDocumentId) || Boolean(deletingDocumentId)}
                           title={`Open ${item.name || "Untitled design"}`}
                         >
                           <span className="home-recent-preview">
-                            {previewUrl
-                              ? <img src={previewUrl} alt="" loading="lazy" />
+                            {pagePreviews[pageIndex]
+                              ? <img src={pagePreviews[pageIndex]} alt="" />
                               : <ImagePlus size={27} aria-hidden="true" />}
                             {openingDocumentId === item.id && <LoaderCircle size={19} className="upload-spinner" />}
                           </span>
                           <strong>{item.name || "Untitled design"}</strong>
                           <small>Edited {new Date(item.updated_at).toLocaleDateString()}</small>
                         </button>
+                        {pagePreviews.length > 1 && (
+                          <div className="home-recent-carousel-controls" aria-label={`Pages for ${item.name || "Untitled design"}`}>
+                            <button
+                              type="button"
+                              aria-label="Previous page"
+                              title="Previous page"
+                              disabled={Boolean(openingDocumentId) || Boolean(deletingDocumentId)}
+                              onClick={() => setRecentPageIndexes((current) => ({
+                                ...current,
+                                [item.id]: (pageIndex - 1 + pagePreviews.length) % pagePreviews.length,
+                              }))}
+                            ><ChevronLeft size={12} /></button>
+                            <span aria-live="polite">{pageIndex + 1} of {pagePreviews.length}</span>
+                            <button
+                              type="button"
+                              aria-label="Next page"
+                              title="Next page"
+                              disabled={Boolean(openingDocumentId) || Boolean(deletingDocumentId)}
+                              onClick={() => setRecentPageIndexes((current) => ({
+                                ...current,
+                                [item.id]: (pageIndex + 1) % pagePreviews.length,
+                              }))}
+                            ><ChevronRight size={12} /></button>
+                          </div>
+                        )}
                         <button
                           type="button"
                           className="home-recent-delete"

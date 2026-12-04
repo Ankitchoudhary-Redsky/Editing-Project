@@ -11,6 +11,8 @@ import {
   createBlankCanvasDocument,
   createCanvasDocument,
   deleteCanvasDocument,
+  getPagePreviewUrls,
+  groupCanvasDocumentsByWorkspace,
   listCanvasDocuments,
   listOriginalImagesFromStorage,
   openCanvasDocument,
@@ -29,13 +31,23 @@ import {
 } from "./canvasRealtimeService";
 import { getGuestClientId, getSocketClient } from "./socketClient";
 import { isSupabaseConfigured } from "./supabaseClient";
-import { hasCanvasDocument } from "../model/constants";
+import {
+  EDITOR_OBJECT_SERIALIZED_PROPERTIES,
+  hasCanvasDocument,
+} from "../model/constants";
+import type { PersistedEditorPages } from "../model/types";
 
 type SaveStatus = "local" | "saved" | "saving" | "unsaved" | "error";
 type ConnectionStatus = "offline" | "connecting" | "connected" | "disconnected";
 type ObjectClock = { timestamp: string; clientId: string };
 const WORKSPACE_CACHE_KEY = "estudio-canvas-workspace-v1";
 const CURRENT_WORKSPACE_KEY = "estudio-current-workspace-v1";
+const COLLABORATION_OBJECT_PROPERTIES = [
+  ...EDITOR_OBJECT_SERIALIZED_PROPERTIES,
+  "collabId",
+  "collabUpdatedAt",
+  "collabUpdatedBy",
+] as const;
 
 function readCurrentWorkspaceId() {
   try {
@@ -61,7 +73,7 @@ function readWorkspaceCache(): CanvasLibraryItem[] {
     if (!stored) return [];
     const parsed: unknown = JSON.parse(stored);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
+    const items = parsed.filter(
       (item): item is CanvasLibraryItem =>
         Boolean(item) &&
         typeof item.id === "string" &&
@@ -70,6 +82,7 @@ function readWorkspaceCache(): CanvasLibraryItem[] {
         typeof item.storage_bucket === "string" &&
         typeof item.imageUrl === "string",
     );
+      return groupCanvasDocumentsByWorkspace(items);
   } catch {
     return [];
   }
@@ -82,6 +95,7 @@ type UseCanvasCollaborationOptions = {
   imageSourceRef: MutableRefObject<string>;
   suppressHistoryRef: MutableRefObject<boolean>;
   historyVersion: number;
+  pagesVersion: number;
   userEditedBeforeDraftLoadRef: MutableRefObject<boolean>;
   setDimensions: (dimensions: { width: number; height: number }) => void;
   setImageThumbnail: (thumbnail: string) => void;
@@ -91,6 +105,8 @@ type UseCanvasCollaborationOptions = {
   syncObjects: () => void;
   initializeHistory: (canvas: Canvas) => void;
   setNotice: (notice: string) => void;
+  getPersistedPages: () => PersistedEditorPages;
+  restorePersistedPages: (pages?: PersistedEditorPages) => void;
 };
 
 function objectId(object: FabricObject) {
@@ -113,17 +129,78 @@ function readSceneObjects(scene: Record<string, unknown>) {
     : [];
 }
 
+function removeDeletedObjectsFromActivePage(
+  pages: PersistedEditorPages | undefined,
+  deletedObjectIds: Set<string>,
+  deletedImageSource: string,
+) {
+  if (!pages || deletedObjectIds.size === 0) return pages;
+
+  const activePage = pages.activeId === null
+    ? undefined
+    : pages.items.find((page) => page.id === pages.activeId);
+  const snapshot = pages.activeId === null
+    ? pages.pageOneSnapshot
+    : activePage?.snapshot;
+  if (!snapshot) return pages;
+  const deletedImageSources = new Set([
+    deletedImageSource,
+    pages.activeId === null ? pages.pageOneImageSource : activePage?.imageSource,
+    activePage?.imageUrl,
+  ].filter((source): source is string => Boolean(source)));
+
+  try {
+    const parsed = JSON.parse(snapshot) as {
+      scene?: Record<string, unknown> & { objects?: unknown[] };
+    };
+    if (!parsed.scene || !Array.isArray(parsed.scene.objects)) return pages;
+    const originalObjects = parsed.scene.objects;
+    parsed.scene.objects = originalObjects.filter((value) => {
+      if (!value || typeof value !== "object") return true;
+      const object = value as Record<string, unknown>;
+      if (
+        typeof object.collabId === "string" &&
+        deletedObjectIds.has(object.collabId)
+      ) return false;
+      return !(typeof object.src === "string" && deletedImageSources.has(object.src));
+    });
+    if (parsed.scene.objects.length === originalObjects.length) return pages;
+    if (parsed.scene.objects.length === 0 && !parsed.scene.backgroundImage) {
+      parsed.scene.background = "#ffffff";
+    }
+    const nextSnapshot = JSON.stringify(parsed);
+    if (pages.activeId === null) {
+      return {
+        ...pages,
+        pageOneSnapshot: nextSnapshot,
+        pageOneImageSource: "",
+        pageOnePreview: "",
+      };
+    }
+    return {
+      ...pages,
+      items: pages.items.map((page) => page.id === pages.activeId
+        ? {
+            ...page,
+            snapshot: nextSnapshot,
+            imageSource: "",
+            imageUrl: undefined,
+            preview: "",
+          }
+        : page),
+    };
+  } catch {
+    return pages;
+  }
+}
+
 function serializedObject(object: FabricObject) {
-  return JSON.stringify(
-    object.toObject(["collabId", "collabUpdatedAt", "collabUpdatedBy"]),
-  );
+  return JSON.stringify(object.toObject([...COLLABORATION_OBJECT_PROPERTIES]));
 }
 
 function serializedCanvasProperties(canvas: Canvas) {
   const scene = canvas.toObject([
-    "collabId",
-    "collabUpdatedAt",
-    "collabUpdatedBy",
+    ...COLLABORATION_OBJECT_PROPERTIES,
   ]) as Record<string, unknown>;
   return JSON.stringify({ ...scene, objects: [] });
 }
@@ -198,7 +275,9 @@ function mergeDocumentStates(
     width: incoming.width,
     height: incoming.height,
     originalImageObjectId:
-      incoming.originalImageObjectId || current.originalImageObjectId,
+      typeof incoming.originalImageObjectId === "string"
+        ? incoming.originalImageObjectId
+        : current.originalImageObjectId,
     tombstones: [...tombstones].map(([id, clock]) => ({
       objectId: id,
       ...clock,
@@ -207,6 +286,7 @@ function mergeDocumentStates(
       ...source,
       objects: [...objects.values()],
     },
+    pages: incoming.pages ?? current.pages,
   };
 }
 
@@ -217,6 +297,7 @@ export function useCanvasCollaboration({
   imageSourceRef,
   suppressHistoryRef,
   historyVersion,
+  pagesVersion,
   userEditedBeforeDraftLoadRef,
   setDimensions,
   setImageThumbnail,
@@ -226,6 +307,8 @@ export function useCanvasCollaboration({
   syncObjects,
   initializeHistory,
   setNotice,
+  getPersistedPages,
+  restorePersistedPages,
 }: UseCanvasCollaborationOptions) {
   const [documentId, setDocumentId] = useState("");
   const [connectionStatus, setConnectionStatus] =
@@ -260,12 +343,15 @@ export function useCanvasCollaboration({
   const canvasPropertiesBaselineRef = useRef("");
   const canvasDimensionsBaselineRef = useRef({ width: 0, height: 0 });
   const processedHistoryVersionRef = useRef(historyVersion);
+  const processedPagesVersionRef = useRef(pagesVersion);
   const tombstonesRef = useRef(new Map<string, ObjectClock>());
   const assetUrlPromisesRef = useRef(new Map<string, Promise<string>>());
   const assetSourcesRef = useRef(
     new Map<string, { source: string; url: Promise<string> }>(),
   );
   const pendingOperationsRef = useRef<CanvasOperation[]>([]);
+  const uploadCreationRef = useRef<Promise<void> | null>(null);
+  const syncCanvasDiffRef = useRef<() => void>(() => {});
   const dirtyRef = useRef(false);
   const dirtyRevisionRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
@@ -437,7 +523,7 @@ export function useCanvasCollaboration({
     const canvas = canvasRef.current;
     if (!canvas) throw new Error("The canvas is not ready to save.");
     const scene = structuredClone(
-      canvas.toObject(["collabId", "collabUpdatedAt", "collabUpdatedBy"]),
+      canvas.toObject([...COLLABORATION_OBJECT_PROPERTIES]),
     ) as Record<string, unknown>;
     const objects = await Promise.all(
       readSceneObjects(scene).map(async (object) => {
@@ -455,16 +541,37 @@ export function useCanvasCollaboration({
         objectId: id,
         ...clock,
       })),
+      pages: getPersistedPages(),
     };
-  }, [canvasRef, externalizeObject]);
+  }, [canvasRef, externalizeObject, getPersistedPages]);
 
   const applyScene = useCallback(
     async (state: CanvasDocumentState, imageUrl?: string) => {
       const canvas = canvasRef.current;
       if (!canvas) throw new Error("The canvas is not ready.");
       const scene = structuredClone(state.scene);
+      const deletedObjectIds = new Set(
+        state.tombstones.map((tombstone) => tombstone.objectId),
+      );
+      const originalImageWasDeleted = Boolean(
+        state.originalImageObjectId &&
+        deletedObjectIds.has(state.originalImageObjectId),
+      );
+      scene.objects = readSceneObjects(scene).filter((object) =>
+        typeof object.collabId !== "string" ||
+        !deletedObjectIds.has(object.collabId),
+      );
+      const restoredPages = removeDeletedObjectsFromActivePage(
+        state.pages,
+        deletedObjectIds,
+        originalImageWasDeleted ? imageUrl ?? "" : "",
+      );
       for (const object of readSceneObjects(scene)) {
-        if (object.collabId === state.originalImageObjectId && imageUrl) {
+        if (
+          object.collabId === state.originalImageObjectId &&
+          imageUrl &&
+          (typeof object.src !== "string" || !object.src.trim())
+        ) {
           object.src = imageUrl;
           object.crossOrigin = "anonymous";
         }
@@ -474,6 +581,7 @@ export function useCanvasCollaboration({
       try {
         canvas.setDimensions({ width: state.width, height: state.height });
         await canvas.loadFromJSON(scene);
+        restorePersistedPages(restoredPages);
         let originalImage = canvas
           .getObjects()
           .find(
@@ -481,7 +589,12 @@ export function useCanvasCollaboration({
               object.get("collabId") === state.originalImageObjectId &&
               object instanceof FabricImage,
           );
-        if (!originalImage && imageUrl && state.originalImageObjectId) {
+        if (
+          !originalImage &&
+          imageUrl &&
+          state.originalImageObjectId &&
+          !originalImageWasDeleted
+        ) {
           originalImage = await FabricImage.fromURL(imageUrl, {
             crossOrigin: "anonymous",
           });
@@ -518,8 +631,15 @@ export function useCanvasCollaboration({
         } catch {
           setImageThumbnail("");
         }
-        originalImageIdRef.current = state.originalImageObjectId;
-        if (imageUrl) originalImageUrlRef.current = imageUrl;
+        originalImageIdRef.current = originalImageWasDeleted
+          ? ""
+          : state.originalImageObjectId;
+        if (originalImageWasDeleted) {
+          originalImageUrlRef.current = "";
+          imageSourceRef.current = "";
+        } else if (imageUrl) {
+          originalImageUrlRef.current = imageUrl;
+        }
         objectClocksRef.current.clear();
         tombstonesRef.current.clear();
         for (const object of readSceneObjects(scene)) {
@@ -582,6 +702,7 @@ export function useCanvasCollaboration({
       suppressHistoryRef,
       syncObjects,
       userEditedBeforeDraftLoadRef,
+      restorePersistedPages,
     ],
   );
 
@@ -601,6 +722,7 @@ export function useCanvasCollaboration({
         scene,
         originalImageObjectId: value.originalImageObjectId,
         tombstones: Array.isArray(value.tombstones) ? value.tombstones : [],
+        pages: value.pages,
       };
     },
     [],
@@ -611,6 +733,8 @@ export function useCanvasCollaboration({
       const previousId = documentIdRef.current;
       if (previousId && socket.connected)
         leaveDocumentRoom(socket, previousId, clientId);
+      workspaceIdRef.current = document.workspace_id;
+      writeCurrentWorkspaceId(document.workspace_id);
       documentRef.current = document;
       documentIdRef.current = document.id;
       storageOnlySessionRef.current = false;
@@ -631,15 +755,14 @@ export function useCanvasCollaboration({
   const flushPendingSave = useCallback(async () => {
     if (!documentRef.current || !dirtyRef.current) return;
     await persistDocumentRef.current();
-    if (dirtyRef.current)
-      throw new Error(
-        "Shared changes are still waiting to save. Retry before replacing this document.",
-      );
   }, []);
 
   const prepareForImageUpload = useCallback(async () => {
+    syncCanvasDiffRef.current();
     await flushPendingSave();
     const previousDocumentId = documentIdRef.current;
+    workspaceIdRef.current = "";
+    writeCurrentWorkspaceId("");
     if (!previousDocumentId) return;
     if (socket.connected)
       leaveDocumentRoom(socket, previousDocumentId, clientId);
@@ -668,11 +791,20 @@ export function useCanvasCollaboration({
     socket,
   ]);
 
+  const prepareForImageReplacement = useCallback(async () => {
+    syncCanvasDiffRef.current();
+    await flushPendingSave();
+    originalImageIdRef.current = "";
+    originalImageUrlRef.current = "";
+  }, [flushPendingSave]);
+
   const openStorageOriginal = useCallback(
     async (item: CanvasLibraryItem) => {
       const canvas = canvasRef.current;
       if (!canvas) throw new Error("The canvas is not ready.");
       await flushPendingSave();
+      workspaceIdRef.current = item.workspace_id || "";
+      writeCurrentWorkspaceId(workspaceIdRef.current);
       const image = await FabricImage.fromURL(item.imageUrl, {
         crossOrigin: "anonymous",
       });
@@ -821,9 +953,14 @@ export function useCanvasCollaboration({
         return;
       }
       const canvas = canvasRef.current;
-      const imageObject = imageObjectRef.current;
+      const activeObject = canvas?.getActiveObject();
+      const previousImageObject = imageObjectRef.current;
+      const imageObject = activeObject instanceof FabricImage
+        ? activeObject
+        : previousImageObject;
       if (!canvas || !imageObject)
         throw new Error("Load an image before creating a shared document.");
+      const isNewPrimaryImage = imageObject !== previousImageObject;
 
       await assertCanvasDocumentsAvailable();
       const id = crypto.randomUUID();
@@ -837,12 +974,15 @@ export function useCanvasCollaboration({
       imageObject.set("collabId", originalImageObjectId);
       originalImageIdRef.current = originalImageObjectId;
       const scene = structuredClone(
-        canvas.toObject(["collabId", "collabUpdatedAt", "collabUpdatedBy"]),
+        canvas.toObject([...COLLABORATION_OBJECT_PROPERTIES]),
       ) as Record<string, unknown>;
       const imageSource = imageObject.toObject() as { src?: string };
       const originalImageIsModified =
+        !isNewPrimaryImage &&
         typeof imageSource.src === "string" &&
         imageSource.src !== imageSourceRef.current;
+      imageObjectRef.current = imageObject;
+      if (isNewPrimaryImage) imageSourceRef.current = imageSource.src || "";
       scene.objects = await Promise.all(
         readSceneObjects(scene).map(async (object) => {
           const objectCollabId = object.collabId;
@@ -871,6 +1011,8 @@ export function useCanvasCollaboration({
         leaveDocumentRoom(socket, previousDocumentId, clientId);
       documentRef.current = created;
       documentIdRef.current = created.id;
+      workspaceIdRef.current = created.workspace_id;
+      writeCurrentWorkspaceId(created.workspace_id);
       storageOnlySessionRef.current = false;
       setStorageOnlyActive(false);
       versionRef.current = created.version;
@@ -898,9 +1040,11 @@ export function useCanvasCollaboration({
       setLibraryItems((items) => [
         {
           id: created.id,
+          workspace_id: created.workspace_id,
           name: created.name,
           storage_path: created.storage_path,
           storage_bucket: created.storage_bucket,
+          created_at: created.created_at,
           updated_at: created.updated_at,
           imageUrl: realImageUrl,
         },
@@ -932,8 +1076,53 @@ export function useCanvasCollaboration({
         setSaveStatus("local");
         setNotice("Image is ready locally, but cloud saving is taking longer than expected.");
       }, 30_000);
+      const saveCurrentDocument = async () => {
+        const activeDocumentId = documentIdRef.current;
+        if (!documentRef.current || !activeDocumentId) return;
+        syncCanvasDiffRef.current();
+        await flushPendingSave();
+        const canvas = canvasRef.current;
+        if (canvas && documentIdRef.current === activeDocumentId) {
+          try {
+            const imageUrl = canvas.toDataURL({
+              format: "png",
+              multiplier: Math.min(
+                1,
+                320 / canvas.getWidth(),
+                200 / canvas.getHeight(),
+              ),
+            });
+            setLibraryItems((items) =>
+              items.map((item) => item.id === activeDocumentId
+                ? { ...item, imageUrl }
+                : item),
+            );
+          } catch {
+            console.warn("Failed to generate thumbnail for shared document.");
+          }
+        }
+      };
       try {
-        await createDocument(file);
+        if (documentRef.current && documentIdRef.current) {
+          await saveCurrentDocument();
+          return;
+        }
+        if (uploadCreationRef.current) {
+          await uploadCreationRef.current;
+          if (documentRef.current && documentIdRef.current) {
+            await saveCurrentDocument();
+            return;
+          }
+        }
+        const creation = createDocument(file);
+        uploadCreationRef.current = creation;
+        try {
+          await creation;
+        } finally {
+          if (uploadCreationRef.current === creation)
+            uploadCreationRef.current = null;
+        }
+        await saveCurrentDocument();
       } catch (error) {
         setSaveStatus("local");
         setNotice(
@@ -945,7 +1134,7 @@ export function useCanvasCollaboration({
         window.clearTimeout(timeoutId);
       }
     },
-    [createDocument, setNotice, setSaveStatus],
+    [canvasRef, createDocument, flushPendingSave, setNotice, setSaveStatus],
   );
 
 
@@ -955,7 +1144,6 @@ export function useCanvasCollaboration({
       width: number,
       height: number,
       seed?: { scene: Record<string, unknown>; file?: File; originalImageObjectId?: string },
-      options?: { newWorkspace?: boolean },
     ) => {
       const id = crypto.randomUUID();
       const hasBaseImage = Boolean(
@@ -979,7 +1167,6 @@ export function useCanvasCollaboration({
       const created = seed?.file
         ? await createCanvasDocument({
             id,
-            workspaceId: options?.newWorkspace ? undefined : workspaceIdRef.current || undefined,
             file: seed.file,
             name,
             scene,
@@ -990,7 +1177,6 @@ export function useCanvasCollaboration({
           })
         : await createBlankCanvasDocument({
             id,
-          workspaceId: options?.newWorkspace ? undefined : workspaceIdRef.current || undefined,
             name,
             width,
             height,
@@ -1041,7 +1227,7 @@ export function useCanvasCollaboration({
     const canvas = canvasRef.current;
     if (!canvas) throw new Error("The canvas is not ready.");
     const scene = structuredClone(
-      canvas.toObject(["collabId", "collabUpdatedAt", "collabUpdatedBy"]),
+      canvas.toObject([...COLLABORATION_OBJECT_PROPERTIES]),
     ) as Record<string, unknown>;
     if (!isSupabaseConfigured) {
       setProjectName(name);
@@ -1052,7 +1238,7 @@ export function useCanvasCollaboration({
     try {
       const created = await createPageDocument(name, width, height, {
         scene,
-      }, { newWorkspace: true });
+      });
       await openDocument(created.id);
       setSaveStatus("saved");
       return created;
@@ -1176,10 +1362,33 @@ export function useCanvasCollaboration({
       documentRef.current = { ...document, ...saved };
       versionRef.current = saved.version;
       saveRetryDelayRef.current = 30_000;
+      let previewUrl: string | undefined;
+      const canvas = canvasRef.current;
+      if (canvas && documentIdRef.current === saved.id) {
+        try {
+          previewUrl = canvas.toDataURL({
+            format: "png",
+            multiplier: Math.min(
+              1,
+              320 / canvas.getWidth(),
+              200 / canvas.getHeight(),
+            ),
+          });
+        } catch {
+          previewUrl = undefined;
+        }
+      }
       setLibraryItems((items) =>
         items.map((item) =>
           item.id === saved.id
-            ? { ...item, name: saved.name, updated_at: saved.updated_at }
+            ? {
+                ...item,
+                name: saved.name,
+                updated_at: saved.updated_at,
+                imageUrl: previewUrl ?? item.imageUrl,
+                pagePreviews: getPagePreviewUrls(state.pages, previewUrl ?? item.imageUrl),
+                pageCount: getPagePreviewUrls(state.pages, previewUrl ?? item.imageUrl).length,
+              }
             : item,
         ),
       );
@@ -1204,7 +1413,7 @@ export function useCanvasCollaboration({
       }
       for (const resolve of saveWaitersRef.current.splice(0)) resolve();
     }
-  }, [applyScene, scheduleSave, serializeState, setNotice]);
+  }, [applyScene, canvasRef, scheduleSave, serializeState, setNotice]);
 
   useEffect(() => {
     persistDocumentRef.current = persistDocument;
@@ -1250,6 +1459,12 @@ export function useCanvasCollaboration({
       if (action === "remove") {
         tombstonesRef.current.set(id, { timestamp, clientId });
         objectBaselineRef.current.delete(id);
+        if (id === originalImageIdRef.current) {
+          originalImageIdRef.current = "";
+          originalImageUrlRef.current = "";
+          imageSourceRef.current = "";
+          imageObjectRef.current = null;
+        }
       } else if (target) {
         target.set({ collabUpdatedAt: timestamp, collabUpdatedBy: clientId });
         tombstonesRef.current.delete(id);
@@ -1265,7 +1480,7 @@ export function useCanvasCollaboration({
         dirtyRef.current = true;
         dirtyRevisionRef.current += 1;
         setSaveStatus("unsaved");
-        scheduleSave();
+        scheduleSave(action === "remove" ? 0 : undefined);
       }
 
       if (action === "remove") {
@@ -1276,7 +1491,7 @@ export function useCanvasCollaboration({
       if (!target) return;
 
       void externalizeObject(
-        target.toObject(["collabId", "collabUpdatedAt", "collabUpdatedBy"]),
+        target.toObject([...COLLABORATION_OBJECT_PROPERTIES]),
         id,
       )
         .then((object) => {
@@ -1293,7 +1508,16 @@ export function useCanvasCollaboration({
           );
         });
     },
-    [canvasRef, clientId, externalizeObject, scheduleSave, setNotice, socket],
+    [
+      canvasRef,
+      clientId,
+      externalizeObject,
+      imageObjectRef,
+      imageSourceRef,
+      scheduleSave,
+      setNotice,
+      socket,
+    ],
   );
 
   const syncCanvasDiff = useCallback(() => {
@@ -1370,6 +1594,10 @@ export function useCanvasCollaboration({
     setSaveStatus,
     suppressHistoryRef,
   ]);
+
+  useEffect(() => {
+    syncCanvasDiffRef.current = syncCanvasDiff;
+  }, [syncCanvasDiff]);
 
   const applyRemoteOperation = useCallback(
     async (operation: CanvasOperation) => {
@@ -1554,6 +1782,16 @@ export function useCanvasCollaboration({
   }, [historyVersion, syncCanvasDiff]);
 
   useEffect(() => {
+    if (processedPagesVersionRef.current === pagesVersion) return;
+    processedPagesVersionRef.current = pagesVersion;
+    if (!documentIdRef.current || storageOnlySessionRef.current) return;
+    dirtyRef.current = true;
+    dirtyRevisionRef.current += 1;
+    setSaveStatus("unsaved");
+    scheduleSaveRef.current();
+  }, [pagesVersion]);
+
+  useEffect(() => {
     const handleConnect = () => {
       setConnectionStatus("connected");
       const activeDocumentId = documentIdRef.current;
@@ -1666,6 +1904,7 @@ export function useCanvasCollaboration({
     createSharedCopy,
     flushPendingSave,
     prepareForImageUpload,
+    prepareForImageReplacement,
     libraryItems,
     libraryLoading,
     libraryError,

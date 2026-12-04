@@ -20,6 +20,7 @@ export function useEditorApplicationController({
   runtime: EditorRuntime
 }) {
   const { canvasCore, editorFeatures, snapshotController, historyVersion } = runtime
+  const { restoreCanvasSnapshot, restoreResize, canvasTransforms, undo, redo } = snapshotController
   const {
     canvasRef,
     suppressHistoryRef,
@@ -43,6 +44,31 @@ export function useEditorApplicationController({
   const { fabricCanvas, setCanvasElement, setStageElement, resizeDisplay } =
     canvasCore.fabric;
 
+  const pages = useEditorPagesController({
+    canvasRef,
+    suppressHistoryRef,
+    cropObjectRef,
+    cropOriginalSnapshotRef,
+    imageObjectRef,
+    imageSourceRef,
+    selectedFilterRef,
+    filterIntensityRef,
+    backgroundRemovedRef,
+    backgroundColorRef,
+    setBackgroundRemoved: settings.setBackgroundRemoved,
+    setBackgroundColor: settings.setBackgroundColorState,
+    setIsRemovingBackground: settings.setIsRemovingBackground,
+    setBackgroundProgress: settings.setBackgroundProgress,
+    setSelectedFilter: settings.setSelectedFilter,
+    setFilterIntensity: settings.setFilterIntensity,
+    setDimensions: ui.setDimensions,
+    syncObjects,
+    resizeDisplay,
+    serializeEditorSnapshot: canvasCore.serializeEditorSnapshot,
+    restoreCanvasSnapshot,
+    initializeHistory,
+  })
+
 
   const collaboration = useCanvasCollaboration({
     canvasRef,
@@ -51,6 +77,7 @@ export function useEditorApplicationController({
     imageSourceRef,
     suppressHistoryRef,
     historyVersion,
+    pagesVersion: pages.version,
     userEditedBeforeDraftLoadRef,
     setDimensions: ui.setDimensions,
     setImageThumbnail: ui.setImageThumbnail,
@@ -60,6 +87,8 @@ export function useEditorApplicationController({
     syncObjects,
     initializeHistory,
     setNotice: ui.setNotice,
+    getPersistedPages: pages.getPersistedState,
+    restorePersistedPages: pages.restorePersistedState,
   });
 
   const loadTemplateIntoEditor = useCallback(
@@ -126,8 +155,6 @@ export function useEditorApplicationController({
     recordHistory,
   })
   const { background, table, pixelDrawing, objectEditing } = editorFeatures
-  const { restoreCanvasSnapshot, restoreResize, canvasTransforms, undo, redo } = snapshotController
-
   const documentActions = useEditorDocumentActions({
     uploadOptions: {
       canvasRef,
@@ -145,6 +172,12 @@ export function useEditorApplicationController({
       setSelectedFilter: settings.setSelectedFilter,
       setFilterIntensity: settings.setFilterIntensity,
       setDimensions: ui.setDimensions,
+      setResizeDimensions: (width, height) => canvasTransforms.resize.restore({
+        width,
+        height,
+        keepRatio: canvasTransforms.resize.keepRatio,
+        scaleArtwork: canvasTransforms.resize.scaleArtwork,
+      }),
       setHasDocument: ui.setHasDocument,
       setImageThumbnail: ui.setImageThumbnail,
       setBrightness: settings.setBrightness,
@@ -157,7 +190,8 @@ export function useEditorApplicationController({
       markUserInteractionBeforeDraftLoad,
       setNotice: ui.setNotice,
       setDraggingFile: ui.setDraggingFile,
-      beforeReplaceCanvas: collaboration.prepareForImageUpload,
+      beforeAddImage: collaboration.flushPendingSave,
+      beforeReplaceCanvas: collaboration.prepareForImageReplacement,
       onUploadedImage: collaboration.createFromUpload,
     },
     resetTables: table.reset,
@@ -215,31 +249,6 @@ export function useEditorApplicationController({
     restartAnimations: animation.restart,
     setNotice: ui.setNotice,
   })
-
-  const pages = useEditorPagesController({
-  canvasRef,
-  suppressHistoryRef,
-  cropObjectRef,
-  cropOriginalSnapshotRef,
-  imageObjectRef,
-  imageSourceRef,
-  selectedFilterRef,
-  filterIntensityRef,
-  backgroundRemovedRef,
-  backgroundColorRef,
-  setBackgroundRemoved: settings.setBackgroundRemoved,
-  setBackgroundColor: settings.setBackgroundColorState,
-  setIsRemovingBackground: settings.setIsRemovingBackground,
-  setBackgroundProgress: settings.setBackgroundProgress,
-  setSelectedFilter: settings.setSelectedFilter,
-  setFilterIntensity: settings.setFilterIntensity,
-  setDimensions: ui.setDimensions,
-  syncObjects,
-  resizeDisplay,
-  serializeEditorSnapshot: canvasCore.serializeEditorSnapshot,
-  restoreCanvasSnapshot,
-  initializeHistory,
-})
 
   useEditorProjectPersistence({
     canvasRef,

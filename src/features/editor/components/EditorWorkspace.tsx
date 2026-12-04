@@ -350,8 +350,8 @@ export function EditorWorkspace({
     }
   }, [addedPages, activatePage, pagesSwitching, scrollToPage])
   useEffect(() => {
-    if (editorMode.active === 'image' && !pagesSwitching) saveActivePage()
-  }, [editorMode.active, historyVersion, pagesSwitching, saveActivePage])
+    if (!pagesSwitching) saveActivePage()
+  }, [historyVersion, pagesSwitching, saveActivePage])
   useEffect(() => {
     scrollToPage(activePageId)
   }, [activePageId, scrollToPage])
@@ -617,7 +617,14 @@ export function EditorWorkspace({
   }
   const beginSelectionResize = (event: ReactPointerEvent<SVGCircleElement>, handle: string) => {
     const selected = canvas.selected
-    if (!selected || selected.get('layerLocked') === true) return
+    if (
+      event.button !== 0 ||
+      !event.isPrimary ||
+      event.target !== event.currentTarget ||
+      resizeDragRef.current ||
+      !selected ||
+      selected.get('layerLocked') === true
+    ) return
     event.stopPropagation()
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -635,16 +642,10 @@ export function EditorWorkspace({
 
   const moveSelectionResize = (event: ReactPointerEvent<SVGCircleElement>) => {
     const drag = resizeDragRef.current
-    if (!drag || drag.pointerId !== event.pointerId) return
+    if (!drag || drag.pointerId !== event.pointerId || !fabricCanvas) return
     event.preventDefault()
 
-    const upperCanvas = fabricCanvas?.upperCanvasEl
-    if (!upperCanvas) return
-    const bounds = upperCanvas.getBoundingClientRect()
-    const pointer = new Point(
-      (event.clientX - bounds.left) * fabricCanvas.getWidth() / bounds.width,
-      (event.clientY - bounds.top) * fabricCanvas.getHeight() / bounds.height,
-    )
+    const pointer = fabricCanvas.getScenePoint(event.nativeEvent)
 
     const angle = drag.angle
     const cosine = Math.cos(angle)
@@ -710,7 +711,8 @@ export function EditorWorkspace({
   }
 
   const endSelectionResize = (event: ReactPointerEvent<SVGCircleElement>) => {
-    if (resizeDragRef.current?.pointerId !== event.pointerId) return
+    const drag = resizeDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
     resizeDragRef.current = null
     if (resizeRenderFrameRef.current !== null) {
       cancelAnimationFrame(resizeRenderFrameRef.current)
@@ -721,7 +723,7 @@ export function EditorWorkspace({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
-    if (canvas.selected) fabricCanvas?.fire('object:modified', { target: canvas.selected })
+    fabricCanvas?.fire('object:modified', { target: drag.selected })
   }
 
   useEffect(() => {
@@ -1559,6 +1561,18 @@ export function EditorWorkspace({
     handleDrop(event)
   }
 
+  const deleteWorkspaceDocument = useCallback(async () => {
+    const documentId = collaboration.documentId
+    if (!documentId) return
+
+    try {
+      await collaboration.prepareForImageUpload()
+      await collaboration.deleteDocument(documentId, collaboration.storageOnlyActive)
+    } catch (error) {
+      tools.setNotice(error instanceof Error ? error.message : 'The workspace could not be deleted.')
+    }
+  }, [collaboration, tools])
+
   const deletePage = useCallback((pageId: number) => {
     const page = addedPages.find((item) => item.id === pageId)
     if (page?.imageUrl) {
@@ -1581,7 +1595,7 @@ export function EditorWorkspace({
       stageScrollRef.current?.style.removeProperty('--page-scroll-tail')
     }
     setAddedPages((pages) => pages.filter((item) => item.id !== pageId))
-  }, [activePageId, addedPages, activatePage, setAddedPages])
+  }, [activePageId, addedPages, activatePage, deleteWorkspaceDocument, setAddedPages])
 
   const handleDeleteFirstPage = async () => {
     setAddedPages([])
@@ -1591,6 +1605,7 @@ export function EditorWorkspace({
     pageObjectUrlsRef.current.clear()
     await activatePage(null)
     tools.deleteImage()
+    await deleteWorkspaceDocument()
   }
 
   const replaceActivePageImage = () => {
@@ -1809,7 +1824,20 @@ export function EditorWorkspace({
                         onPointerMove={moveSelectionResize}
                         onPointerUp={endSelectionResize}
                         onPointerCancel={endSelectionResize}
-                        style={{ pointerEvents: 'all', cursor: handle.name.length === 2 ? 'nwse-resize' : 'move' }}
+                        onLostPointerCapture={endSelectionResize}
+                        style={{
+                          pointerEvents: 'all',
+                          cursor: ({
+                            tl: 'nwse-resize',
+                            t: 'ns-resize',
+                            tr: 'nesw-resize',
+                            r: 'ew-resize',
+                            br: 'nwse-resize',
+                            b: 'ns-resize',
+                            bl: 'nesw-resize',
+                            l: 'ew-resize',
+                          } as Record<string, string>)[handle.name],
+                        }}
                         r={6 / toolbarScale}
                         fill="#ffffff"
                         stroke="#2c7660"

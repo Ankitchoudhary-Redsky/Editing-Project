@@ -18,7 +18,13 @@ export async function uploadOriginalImage(documentId: string, file: File) {
       upsert: false,
     });
 
-  if (error) throw error;
+  if (error) {
+    const alreadyExists =
+      ("statusCode" in error && String(error.statusCode) === "409") ||
+      /already exists|duplicate/i.test(error.message);
+    if (!alreadyExists) throw error;
+    return { storagePath, storageBucket: CANVAS_STORAGE_BUCKET };
+  }
   return { storagePath: data.path, storageBucket: CANVAS_STORAGE_BUCKET };
 }
 

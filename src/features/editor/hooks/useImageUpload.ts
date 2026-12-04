@@ -20,6 +20,8 @@ export function useImageUpload({
   setBackgroundProgress,
   setSelectedFilter,
   setFilterIntensity,
+  setDimensions,
+  setResizeDimensions,
   setHasDocument,
   setImageThumbnail,
   setBrightness,
@@ -32,6 +34,7 @@ export function useImageUpload({
   setNotice,
   setDraggingFile,
   markUserInteractionBeforeDraftLoad,
+  beforeAddImage,
   beforeReplaceCanvas,
   onUploadedImage,
 }: UseImageUploadOptions) {
@@ -72,10 +75,9 @@ export function useImageUpload({
       setBackgroundProgress("");
       const canvas = canvasRef.current;
       if (!canvas) return null;
-      const pageWidth = canvas.getWidth();
-      const pageHeight = canvas.getHeight();
 
-      await beforeReplaceCanvas?.();
+      if (options?.replaceExisting) await beforeReplaceCanvas?.();
+      else await beforeAddImage?.();
       if (requestId !== uploadRequestRef.current) return null;
       if (options?.replaceExisting && imageObjectRef.current) {
         if (canvas.getActiveObject() === imageObjectRef.current) {
@@ -97,11 +99,20 @@ export function useImageUpload({
       const hasLayout = canvas.getObjects().some((object) =>
         String(object.get("name") ?? "").startsWith("layout-"),
       )
+      let pageWidth = canvas.getWidth();
+      let pageHeight = canvas.getHeight();
       if (isFirstImage && !hasLayout && !options?.replaceExisting) {
         canvas.clear();
         canvas.set('clipPath', undefined);
         resetTables();
         resetDrawing();
+      }
+      if (isFirstImage && !hasLayout) {
+        pageWidth = image.width ?? pageWidth;
+        pageHeight = image.height ?? pageHeight;
+        canvas.setDimensions({ width: pageWidth, height: pageHeight });
+        setDimensions({ width: pageWidth, height: pageHeight });
+        setResizeDimensions(pageWidth, pageHeight);
       }
       canvas.backgroundColor = "rgba(0,0,0,0)";
       fitImageInsideCanvas(image, pageWidth, pageHeight);

@@ -31,6 +31,7 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
     preview,
     editorMode,
     collaboration,
+    pages,
     tools,
     shapes,
     drawing,
@@ -47,17 +48,6 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
       tools.setNotice("The share link could not be copied by this browser.");
     }
   };
-  const saveLabel = collaboration.loading
-    ? "Loading document"
-    : collaboration.saveStatus === "saving"
-      ? "Saving"
-      : collaboration.saveStatus === "unsaved"
-        ? "Unsaved changes"
-        : collaboration.saveStatus === "error"
-          ? "Save pending"
-          : collaboration.documentId
-            ? "Saved to cloud"
-            : "Local only";
     const normalizedSearch = featureSearch.trim().toLowerCase()
   const baseFeatureMatches = editorMode.active === "image"
     ? editorToolCategories.flatMap((category) =>
@@ -127,17 +117,30 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
     if (!project.name.trim()) project.setName("Untitled");
     project.setIsRenaming(false);
   };
+  const leaveEditor = async () => {
+    try {
+      await collaboration.prepareForImageUpload();
+    } catch (error) {
+      tools.setNotice(
+        error instanceof Error
+          ? `Design could not be saved. ${error.message}`
+          : "Design could not be saved. Try again before leaving.",
+      );
+      return;
+    }
+    editorMode.setActive("image");
+    tools.deleteImage();
+    pages.setItems([]);
+    pages.setActiveId(null);
+    tools.setActive("upload");
+  };
 
   return (
     <header className="topbar">
       <button
         type="button"
         className="brand-lockup brand-home-button"
-        onClick={() => {
-          editorMode.setActive("image");
-          tools.deleteImage();
-          tools.setActive("upload");
-        }}
+        onClick={() => void leaveEditor()}
         aria-label="Go to home page"
         title="Home"
       >
@@ -172,28 +175,6 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
               <span className="project-name-text" title={project.name}>{project.name}</span>
               <ChevronDown size={14} />
             </button>
-          )}
-          <span
-            className={`save-status collaboration-save-status ${collaboration.saveStatus}`}
-            aria-live="polite"
-          >
-            <span /> {saveLabel}
-          </span>
-          {(collaboration.documentId || collaboration.storageOnlyActive) && (
-            <span
-              className={`collaboration-connection ${collaboration.connectionStatus}${collaboration.storageOnlyActive ? " storage-only" : ""}`}
-            >
-              <span />
-              {collaboration.storageOnlyActive
-                ? collaboration.connectionStatus === "connected"
-                  ? "Live only · not saved"
-                  : "Local only · not saved"
-                : collaboration.connectionStatus === "connected"
-                  ? "Live"
-                  : collaboration.connectionStatus === "connecting"
-                    ? "Connecting"
-                    : "Offline"}
-            </span>
           )}
         </div>
         </div>

@@ -88,6 +88,7 @@ export function useEditorPagesController({
   const activeIdRef = useRef<number | null>(null)
   const pageOneSnapshotRef = useRef<string | undefined>(undefined)
   const pageOneImageSourceRef = useRef('')
+  const pageOnePreviewRef = useRef('')
   const actionsRef = useRef<AddedPageActions | null>(null)
   const pageOrderRef = useRef<Array<number | null>>([null])
 
@@ -153,6 +154,7 @@ export function useEditorPagesController({
     if (activeIdRef.current === null) {
       pageOneSnapshotRef.current = snapshot
       pageOneImageSourceRef.current = imageSource
+      pageOnePreviewRef.current = preview
       setPageOnePreview(preview)
       return
     }
@@ -233,13 +235,13 @@ export function useEditorPagesController({
   }, [])
 
   const getPersistedState = useCallback((): PersistedEditorPages => ({
-    items,
-    activeId,
-    pageOneSnapshot: pageOneSnapshotRef.current,
-    pageOneImageSource: pageOneImageSourceRef.current,
-    pageOnePreview,
-    pageOrder,
-  }), [activeId, items, pageOnePreview, pageOrder])
+      items: itemsRef.current,
+      activeId: activeIdRef.current,
+      pageOneSnapshot: pageOneSnapshotRef.current,
+      pageOneImageSource: pageOneImageSourceRef.current,
+      pageOnePreview: pageOnePreviewRef.current,
+      pageOrder: pageOrderRef.current,
+  }), [])
 
   const restorePersistedState = useCallback((saved?: PersistedEditorPages) => {
     const restoredItems = Array.isArray(saved?.items)
@@ -247,8 +249,8 @@ export function useEditorPagesController({
           .filter((page) => page && Number.isInteger(page.id))
           .map((page) => ({
             ...page,
-            width: DEFAULT_PAGE_WIDTH,
-            height: DEFAULT_PAGE_HEIGHT,
+            width: page.width ?? DEFAULT_PAGE_WIDTH,
+            height: page.height ?? DEFAULT_PAGE_HEIGHT,
           }))
       : []
 
@@ -290,7 +292,9 @@ export function useEditorPagesController({
     pageOneImageSourceRef.current = saved?.pageOneImageSource ?? (
       imageObjectRef.current?.getSrc() || imageSourceRef.current
     )
-    setPageOnePreview(saved?.pageOnePreview ?? (canvas ? capturePreview(canvas) : ''))
+    const restoredPageOnePreview = saved?.pageOnePreview ?? (canvas ? capturePreview(canvas) : '')
+    pageOnePreviewRef.current = restoredPageOnePreview
+    setPageOnePreview(restoredPageOnePreview)
   }, [canvasRef, capturePreview, imageObjectRef, imageSourceRef, serializeEditorSnapshot, setActiveId, setItems])
 
   const select = useCallback(async (pageId: number | null) => {
@@ -434,7 +438,8 @@ export function useEditorPagesController({
     if (!promotedPage) return false
     pageOneSnapshotRef.current = promotedPage.snapshot
     pageOneImageSourceRef.current = promotedPage.imageSource || promotedPage.imageUrl || ''
-    setPageOnePreview(promotedPage.preview || '')
+    pageOnePreviewRef.current = promotedPage.preview || ''
+    setPageOnePreview(pageOnePreviewRef.current)
     setItems((current) =>
         current.filter((page) => page.id !== promotedPage.id),
     )

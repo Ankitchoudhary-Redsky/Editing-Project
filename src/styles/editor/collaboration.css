@@ -531,6 +531,7 @@
 
 .home-recent-open {
   display: flex;
+  width: 100%;
   min-width: 0;
   flex-direction: column;
   gap: 7px;
@@ -608,6 +609,53 @@
 .home-recent-preview > .upload-spinner {
   grid-area: 1 / 1;
   color: #34745d;
+}
+
+.home-recent-carousel-controls {
+  position: absolute;
+  z-index: 2;
+  right: 10px;
+  bottom: 47px;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 1px;
+  border: 1px solid rgb(255 255 255 / 80%);
+  border-radius: 5px;
+  color: #fff;
+  background: rgb(35 43 39 / 78%);
+  box-shadow: 0 2px 6px rgb(23 34 27 / 20%);
+  font-size: 9px;
+  font-weight: 650;
+  pointer-events: none;
+}
+
+.home-recent-carousel-controls button {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.home-recent-carousel-controls button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 20%);
+}
+
+.home-recent-carousel-controls button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.home-recent-carousel-controls span {
+  min-width: 29px;
+  text-align: center;
 }
 
 .home-recent-card strong {
@@ -940,6 +988,7 @@
 .home-category-controls button:focus-visible,
 .home-recent-open:focus-visible,
 .home-recent-delete:focus-visible,
+.home-recent-carousel-controls button:focus-visible,
 .new-template-card:focus-visible,
 .social-platform-card:focus-visible,
 .orientation-control button:focus-visible,

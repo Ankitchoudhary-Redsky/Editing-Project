@@ -1153,6 +1153,7 @@ export type UseImageUploadOptions = {
   setSelectedFilter: (filter: FilterId) => void;
   setFilterIntensity: (intensity: number) => void;
   setDimensions: (dimensions: Dimensions) => void;
+  setResizeDimensions: (width: number, height: number) => void;
   setHasDocument: (hasDocument: boolean) => void;
   setImageThumbnail: (thumbnail: string) => void;
   setBrightness: (value: number) => void;
@@ -1165,6 +1166,7 @@ export type UseImageUploadOptions = {
   setNotice: (notice: string) => void;
   setDraggingFile: (dragging: boolean) => void;
   markUserInteractionBeforeDraftLoad: () => void;
+  beforeAddImage?: () => Promise<void>;
   beforeReplaceCanvas?: () => Promise<void>;
   onUploadedImage?: (file: File) => Promise<void>;
 };

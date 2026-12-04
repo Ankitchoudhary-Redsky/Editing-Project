@@ -1,7 +1,6 @@
 import { useCallback } from 'react'
 import type { EditorSnapshot, UseEditorSnapshotControllerOptions } from '../model/types'
 import { DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH, hasCanvasDocument, IMAGE_SOURCE_TOKEN, resolveImageSourceToken } from '../model/constants'
-import { fitBaseImageInsideCanvas } from '../operations/loadLocalImage'
 import { restartAnimatedStickers } from '../operations/animatedStickerPlayback'
 import { useCanvasTransforms } from './useCanvasTransforms'
 import { useEditorHistoryActions } from './useEditorHistoryActions'
@@ -59,12 +58,9 @@ export function useEditorSnapshotController({
     if (!canvas) return
     const width = Number(snapshot.width) || DEFAULT_PAGE_WIDTH
     const height = Number(snapshot.height) || DEFAULT_PAGE_HEIGHT
-    const needsLegacyImageFit = width !== DEFAULT_PAGE_WIDTH || height !== DEFAULT_PAGE_HEIGHT
     canvas.setDimensions({ width, height })
     await canvas.loadFromJSON(restoreScene(snapshot))
     if (canvasRef.current !== canvas) return
-    if (needsLegacyImageFit)
-      fitBaseImageInsideCanvas(canvas, width, height)
     restoreTables(canvas)
     void restartAnimatedStickers(canvas)
     canvas.requestRenderAll()
