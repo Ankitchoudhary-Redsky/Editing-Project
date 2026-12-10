@@ -2,14 +2,32 @@ import { Canvas, IText, Shadow, Textbox, type FabricObject } from "fabric";
 import type { NewTextOptions } from "../model/types";
 import { EDITOR_OBJECT_SERIALIZED_PROPERTIES } from "../model/constants";
 
+function getTextObjectOptions(text: FabricObject) {
+  return {
+    ...text.toObject(),
+    ...Object.fromEntries(
+      EDITOR_OBJECT_SERIALIZED_PROPERTIES.map((property) => [property, text.get(property)]),
+    ),
+  };
+}
+
+function replaceTextObject(canvas: Canvas, original: FabricObject, replacement: FabricObject) {
+  const index = canvas.getObjects().indexOf(original);
+  canvas.remove(original);
+  canvas.insertAt(index, replacement);
+  canvas.setActiveObject(replacement);
+  replacement.setCoords();
+  canvas.requestRenderAll();
+}
+
 export function createTextObject(canvas: Canvas, options: NewTextOptions) {
   const isPositioned = options.position !== undefined;
   const value = options.value || "Your text here";
   const textOptions = {
     left: options.position?.left ?? canvas.getWidth() * 0.2,
     top: options.position?.top ?? canvas.getHeight() * 0.35,
-    originX: isPositioned ? "center" : "left",
-    originY: isPositioned ? "center" : "top",
+    originX: isPositioned ? "center" as const : "left" as const,
+    originY: isPositioned ? "center" as const : "top" as const,
     fontFamily: options.fontFamily,
     fontSize: options.fontSize,
     fill: options.color,
@@ -44,7 +62,6 @@ export function createTextObject(canvas: Canvas, options: NewTextOptions) {
 }
 
 export function wrapExistingText(canvas: Canvas, text: IText) {
-  let replacement: IText;
   if (text instanceof Textbox) {
     const naturalWidth = text.calcTextWidth();
     if (
@@ -53,26 +70,21 @@ export function wrapExistingText(canvas: Canvas, text: IText) {
       naturalWidth >= text.width * 0.75
     ) return text;
 
-    replacement = new IText(text.text, {
-      ...text.toObject([...EDITOR_OBJECT_SERIALIZED_PROPERTIES]),
-      name: text.get("name"),
+    const replacement = new IText(text.text, {
+      ...getTextObjectOptions(text),
     } as ConstructorParameters<typeof IText>[1]);
+    replaceTextObject(canvas, text, replacement);
+    return replacement;
   } else {
     if (text.getScaledWidth() <= canvas.getWidth() * 0.8) return text;
     const width = (canvas.getWidth() * 0.8) / Math.max(0.01, Math.abs(text.scaleX ?? 1));
-    replacement = new Textbox(text.text, {
-      ...text.toObject([...EDITOR_OBJECT_SERIALIZED_PROPERTIES]),
+    const replacement = new Textbox(text.text, {
+      ...getTextObjectOptions(text),
       width,
     } as ConstructorParameters<typeof Textbox>[1]);
+    replaceTextObject(canvas, text, replacement);
+    return replacement;
   }
-
-  const index = canvas.getObjects().indexOf(text);
-  canvas.remove(text);
-  canvas.insertAt(index, replacement);
-  canvas.setActiveObject(replacement);
-  replacement.setCoords();
-  canvas.requestRenderAll();
-  return replacement;
 }
 
 export function createTextInsideShape(
