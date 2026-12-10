@@ -5,6 +5,7 @@
 @import "./styles/editor/responsive.css";
 @import "./styles/editor/filters.css";
 @import "./styles/editor/feature-panels.css";
+@import "./styles/editor/home-dashboard.css";
 
 .layers-rail {
   z-index: 2;
@@ -955,16 +956,6 @@
 .layer-actions {
   margin-top: 6px;
 }
-.tool-panel {
-  z-index: 2;
-  display: flex;
-  flex: 0 0 278px;
-  flex-direction: column;
-  min-height: 0;
-  border-right: 1px solid var(--line);
-  background: #fff;
-  animation: panel-in 0.18s ease-out;
-}
 @keyframes panel-in {
   from {
     opacity: 0.5;
@@ -1009,6 +1000,14 @@
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 1.1px;
+}
+/* Templates sidebar header */
+.panel-heading.template-panel-heading {
+  border-bottom-color: #d9dde2 !important;
+}
+.panel-kicker.template-panel-title {
+  color: #111111 !important;
+  font-weight: 900 !important;
 }
 .panel-heading h2,
 .preview-modal h2,

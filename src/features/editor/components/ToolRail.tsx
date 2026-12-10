@@ -1,42 +1,36 @@
 import { useEffect, useRef } from "react";
 import { useEditor } from "../EditorContext";
-import { editorToolCategories, videoTools } from "../model/constants";
+import { sidebarCategories } from "../model/sidebarCategories";
+import type { SidebarCategoryId } from "../model/sidebarCategories";
 import { Layers3 } from "lucide-react";
 
-export function ToolRail() {
-  const { tools, editorMode } = useEditor();
-  const activeCategory =
-    tools.active === "music"
-      ? "upload"
-      : editorToolCategories.find((category) =>
-          category.tools.some(({ id }) => id === tools.active),
-        )?.id;
-  const visibleTools =
-    editorMode.active === "image"
-      ? editorToolCategories.filter(({ id }) => id !== "layers").map(({ id, label, icon, defaultTool }) => ({
-          id,
-          label,
-          icon,
-          defaultTool,
-          active: activeCategory === id,
-        }))
-      : videoTools.map(({ id, label, icon }) => ({
-          id,
-          label,
-          icon,
-          defaultTool: id,
-          active: tools.active === id,
-        }));
+type ToolRailProps = {
+  activeCategory: SidebarCategoryId | null;
+  setActiveCategory: (category: SidebarCategoryId | null) => void;
+};
 
+export function ToolRail({ activeCategory, setActiveCategory }: ToolRailProps) {
+  const { tools, editorMode } = useEditor();
   return (
-    <nav className="tool-rail" aria-label="Editor tools">
-      {visibleTools.map(({ id, label, icon: Icon, defaultTool, active }) => (
+    <nav className="tool-rail" aria-label="Design categories">
+      {sidebarCategories.filter(({ id }) => id !== "apps").map(({ id, label, icon: Icon, tools: categoryTools }) => (
         <button
           key={id}
-          className={`rail-tool ${active ? "active" : ""}`}
+          className={`rail-tool ${activeCategory === id ? "active" : ""}`}
+          aria-pressed={activeCategory === id}
           onClick={() => {
-            tools.setActive(defaultTool);
-            if (defaultTool === "crop") tools.beginCrop();
+            if (activeCategory === id) {
+              setActiveCategory(null);
+              return;
+            }
+            setActiveCategory(id);
+            if (id === "projects") return;
+            const firstTool = categoryTools[0]?.id;
+            if (!firstTool) return;
+            const isVideoTool = firstTool === "video-upload" || firstTool === "video-trim" || firstTool === "music";
+            editorMode.setActive(isVideoTool ? "video" : "image");
+            tools.setActive(firstTool);
+            if (firstTool === "crop") tools.beginCrop();
           }}
           title={label}
           aria-label={label}
@@ -45,7 +39,6 @@ export function ToolRail() {
           <span>{label}</span>
         </button>
       ))}
-      <div className="rail-spacer" />
     </nav>
   );
 }

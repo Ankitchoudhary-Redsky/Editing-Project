@@ -1,7 +1,7 @@
 import { FabricImage } from 'fabric'
 import { useCallback, useEffect, useRef } from 'react'
 import type { EditorTool, FilterId, UseEditorToolActionsOptions } from '../model/types'
-import { applyImageAdjustments } from '../operations/imageAdjustments'
+import { applyImageAdjustments, defaultAdvancedImageAdjustments, type AdvancedImageAdjustments } from '../operations/imageAdjustments'
 import { createEditorPreview, downloadEditorImage } from '../operations/editorExport'
 import { exportAnimatedCanvas } from '../operations/animatedExport'
 import { drawProjectWatermark } from '../operations/projectWatermark'
@@ -12,6 +12,7 @@ type ImageEditSettings = {
   saturation: number
   filterId: FilterId
   filterIntensity: number
+  advanced: AdvancedImageAdjustments
 }
 
 const DEFAULT_IMAGE_SETTINGS: ImageEditSettings = {
@@ -20,10 +21,12 @@ const DEFAULT_IMAGE_SETTINGS: ImageEditSettings = {
   saturation: 0,
   filterId: 'original',
   filterIntensity: 100,
+  advanced: defaultAdvancedImageAdjustments,
 }
 
 export function useEditorToolActions({
   canvasRef,
+  imageObjectRef,
   selectedObject,
   selectedFilterRef,
   filterIntensityRef,
@@ -120,7 +123,12 @@ export function useEditorToolActions({
     nextContrast = contrast,
     nextSaturation = saturation,
   ) => {
-    const image = getSelectedImage()
+    // const image = getSelectedImage()
+     const canvas = canvasRef.current
+    const activeObject = canvas?.getActiveObject()
+    const image = activeObject
+      ? activeObject instanceof FabricImage ? activeObject : null
+      : imageObjectRef.current
     if (!image) return
     const current = getImageSettings(image)
     const nextSettings: ImageEditSettings = {
@@ -130,6 +138,7 @@ export function useEditorToolActions({
       saturation: nextSaturation,
       filterId: selectedFilterRef.current,
       filterIntensity: filterIntensityRef.current,
+      advanced: current.advanced,
     }
     saveImageSettings(image, nextSettings)
     applyImageAdjustments(
@@ -139,8 +148,9 @@ export function useEditorToolActions({
       nextSettings.saturation,
       nextSettings.filterId,
       nextSettings.filterIntensity,
+      nextSettings.advanced,
     )
-    canvasRef.current?.requestRenderAll()
+     canvas?.requestRenderAll()
     if (!adjustmentPreviewRef.current) recordHistory()
   }
 
@@ -211,8 +221,6 @@ export function useEditorToolActions({
   }
 
   const resetAdjustments = () => {
-    const image = getSelectedImage()
-    if (!image) return
     if (adjustmentFrameRef.current !== null) cancelAnimationFrame(adjustmentFrameRef.current)
     adjustmentFrameRef.current = null
     adjustmentPreviewRef.current = false
@@ -220,7 +228,29 @@ export function useEditorToolActions({
     setBrightness(0)
     setContrast(0)
     setSaturation(0)
-    applyAdjustments(0, 0, 0)
+    const image = getSelectedImage()
+    if (!image) return
+    const current = getImageSettings(image)
+    const nextSettings = { ...current, brightness: 0, contrast: 0, saturation: 0, advanced: defaultAdvancedImageAdjustments }
+    saveImageSettings(image, nextSettings)
+    setBrightness(0)
+    setContrast(0)
+    setSaturation(0)
+    applyImageAdjustments(image, 0, 0, 0, nextSettings.filterId, nextSettings.filterIntensity, nextSettings.advanced)
+    canvasRef.current?.requestRenderAll()
+    recordHistory()
+  }
+
+  const applyAdvancedAdjustment = (key: keyof AdvancedImageAdjustments, value: number) => {
+    const image = getSelectedImage()
+    if (!image) return
+    const current = getImageSettings(image)
+    const advanced = { ...current.advanced, [key]: value }
+    const nextSettings = { ...current, advanced }
+    saveImageSettings(image, nextSettings)
+    applyImageAdjustments(image, current.brightness, current.contrast, current.saturation, current.filterId, current.filterIntensity, advanced)
+    canvasRef.current?.requestRenderAll()
+    if (!adjustmentPreviewRef.current) recordHistory(true)
   }
 
   const openPreview = async () => {
@@ -303,6 +333,7 @@ export function useEditorToolActions({
     changeFilterIntensity,
     resetFilter,
     resetAdjustments,
+    applyAdvancedAdjustment,
     openPreview,
     downloadDesign,
     shareDesign,

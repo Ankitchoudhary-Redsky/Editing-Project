@@ -243,6 +243,7 @@ export class EditableThreeDShape extends Rect {
   private mesh: THREE_TYPES.Mesh | null = null
   private material: THREE_TYPES.MeshStandardMaterial | null = null
   private rotationDrag: { axis: RotationAxis; lastX: number; lastY: number } | null = null
+  private rotationChanged = false
 
   constructor(options: EditableThreeDShapeOptions = {}) {
     super({
@@ -301,6 +302,7 @@ export class EditableThreeDShape extends Rect {
   beginRotationDrag(event: TPointerEvent, axis: RotationAxis = 'xy') {
     const point = getClientPoint(event)
     if (!point) return
+    this.rotationChanged = false
     this.rotationDrag = { axis, lastX: point.x, lastY: point.y }
   }
 
@@ -321,6 +323,7 @@ export class EditableThreeDShape extends Rect {
   const rotateAroundZ = drag.axis === 'z' || ('shiftKey' in event && event.shiftKey === true)
 
   this.rotateFromDrag(deltaX, deltaY, rotateAroundZ)
+  this.rotationChanged = true
 
   this.canvas?.requestRenderAll()
   return true
@@ -328,6 +331,9 @@ export class EditableThreeDShape extends Rect {
 
   finishRotationDrag() {
     this.rotationDrag = null
+    const changed = this.rotationChanged
+    this.rotationChanged = false
+    return changed
   }
 
   private updateMesh() {
@@ -399,7 +405,7 @@ classRegistry.setClass(EditableThreeDShape)
 type ThreeDRotationTarget = FabricObject & {
   beginRotationDrag: (event: TPointerEvent, axis: RotationAxis) => void
   updateRotationDrag: (event: TPointerEvent) => boolean
-  finishRotationDrag: () => void
+  finishRotationDrag: () => boolean
 }
 
 export function createThreeDRotationControl(
@@ -440,8 +446,8 @@ export function createThreeDRotationControl(
     mouseUpHandler(_event, transform) {
       const shape = transform.target
 
-      if (isRotationTarget(shape)) {
-        shape.finishRotationDrag()
+      if (isRotationTarget(shape) && shape.finishRotationDrag()) {
+        shape.canvas?.fire('object:modified', { target: shape })
       }
 
       return false

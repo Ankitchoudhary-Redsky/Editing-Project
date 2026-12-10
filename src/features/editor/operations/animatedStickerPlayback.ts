@@ -1,16 +1,26 @@
 import { Canvas, FabricImage, FabricObject } from 'fabric'
 import type { StickerAnimationAsset } from '../model/types'
+import type { StickerPreset } from '../model/stickers'
 import { createEmojiStickerFrames, decodeAnimatedSticker } from './animatedStickerFrames'
 import { loadStickerAnimation, saveStickerAnimation } from './projectStorage'
 
 const stickerAnimationProperty = 'stickerAnimationId'
+const stickerAnimationUrlProperty = 'stickerAnimationUrl'
+const stickerEmojiProperty = 'stickerEmoji'
+const stickerMotionProperty = 'stickerMotion'
 const stickerAnimations = new Map<
   string,
   { frames: HTMLCanvasElement[]; delays: number[] }
 >()
 
 FabricObject.customProperties = Array.from(
-  new Set([...FabricObject.customProperties, stickerAnimationProperty]),
+  new Set([
+    ...FabricObject.customProperties,
+    stickerAnimationProperty,
+    stickerAnimationUrlProperty,
+    stickerEmojiProperty,
+    stickerMotionProperty,
+  ]),
 )
 
 let nextStickerAnimationId = 1
@@ -36,6 +46,14 @@ export async function addAnimatedStickerFrames(
     evented: true,
   })
   sticker.set(stickerAnimationProperty, animationId)
+  if (asset.kind === 'gif') {
+    sticker.set(stickerAnimationUrlProperty, await blobToDataUrl(asset.source))
+  } else {
+    sticker.set({
+      [stickerEmojiProperty]: asset.emoji,
+      [stickerMotionProperty]: asset.motion,
+    })
+  }
 
   fabricCanvas.add(sticker)
   fabricCanvas.setActiveObject(sticker)
@@ -55,7 +73,20 @@ export async function restartAnimatedStickers(canvas: Canvas): Promise<void> {
     let animation = stickerAnimations.get(animationId)
     if (!animation) {
       try {
-        const asset = await loadStickerAnimation(animationId)
+        const sharedUrl = object.get(stickerAnimationUrlProperty)
+        let asset = await loadStickerAnimation(animationId)
+        if (!asset && typeof sharedUrl === 'string') {
+          const response = await fetch(sharedUrl)
+          if (!response.ok) throw new Error('The shared sticker asset could not be loaded.')
+          asset = { kind: 'gif', source: await response.blob() }
+        }
+        if (!asset) {
+          const emoji = object.get(stickerEmojiProperty)
+          const motion = object.get(stickerMotionProperty)
+          if (typeof emoji === 'string' && ['bounce', 'pulse', 'spin', 'wiggle'].includes(String(motion))) {
+            asset = { kind: 'emoji', emoji, motion: motion as StickerPreset['motion'] }
+          }
+        }
         if (!asset || !canvas.getObjects().includes(object)) return
         const decoded = asset.kind === 'gif'
           ? await decodeAnimatedSticker(asset.source)
@@ -71,6 +102,17 @@ export async function restartAnimatedStickers(canvas: Canvas): Promise<void> {
       startStickerAnimation(canvas, object, animation.frames, animation.delays)
     }
   }))
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => typeof reader.result === 'string'
+      ? resolve(reader.result)
+      : reject(new Error('The sticker animation could not be prepared for sharing.'))
+    reader.onerror = () => reject(reader.error ?? new Error('The sticker animation could not be prepared for sharing.'))
+    reader.readAsDataURL(blob)
+  })
 }
 
 function startStickerAnimation(

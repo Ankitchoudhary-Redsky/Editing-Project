@@ -12,7 +12,8 @@ import type {
   FilterId,
   PersistedEditorPages,
 } from '../model/types'
-import { DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH } from '../model/constants'
+import { enqueuePageOperation, excludeDeletedPageDocuments, getPageDimensions, movePageAfter } from '../operations/pageWorkspaceState'
+import { getDeletedPageDocumentIds } from '../operations/projectStorage'
 
 type UseEditorPagesControllerOptions = {
   canvasRef: MutableRefObject<Canvas | null>
@@ -90,6 +91,7 @@ export function useEditorPagesController({
   const pageOneImageSourceRef = useRef('')
   const pageOnePreviewRef = useRef('')
   const actionsRef = useRef<AddedPageActions | null>(null)
+  const selectQueueRef = useRef(Promise.resolve())
   const pageOrderRef = useRef<Array<number | null>>([null])
 
 
@@ -209,6 +211,10 @@ export function useEditorPagesController({
  
       setPageOrder(nextOrder)
   }, [setPageOrder])
+
+  const moveAfter = useCallback((pageId: number, afterPageId: number | null) => {
+    setPageOrder(movePageAfter(pageOrderRef.current, pageId, afterPageId))
+  }, [setPageOrder])
  
 
   const createBlankSnapshot = useCallback((source: string): string => {
@@ -245,13 +251,9 @@ export function useEditorPagesController({
 
   const restorePersistedState = useCallback((saved?: PersistedEditorPages) => {
     const restoredItems = Array.isArray(saved?.items)
-      ? saved.items
+      ? excludeDeletedPageDocuments(saved.items, getDeletedPageDocumentIds())
           .filter((page) => page && Number.isInteger(page.id))
-          .map((page) => ({
-            ...page,
-            width: page.width ?? DEFAULT_PAGE_WIDTH,
-            height: page.height ?? DEFAULT_PAGE_HEIGHT,
-          }))
+          .map((page) => ({ ...page, ...getPageDimensions(page) }))
       : []
 
     const validIds = new Set<number | null>([
@@ -297,21 +299,21 @@ export function useEditorPagesController({
     setPageOnePreview(restoredPageOnePreview)
   }, [canvasRef, capturePreview, imageObjectRef, imageSourceRef, serializeEditorSnapshot, setActiveId, setItems])
 
-  const select = useCallback(async (pageId: number | null) => {
-    if (switching || activeIdRef.current === pageId) return
+  const select = useCallback((pageId: number | null, saveCurrent = true): Promise<boolean> => enqueuePageOperation(selectQueueRef, async () => {
+    if (activeIdRef.current === pageId) return true
 
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas) return false
 
     if (pageId !== null && !itemsRef.current.some((page) => page.id === pageId)) {
-      return
+      return false
     }
 
     setSwitching(true)
 
     try {
       // Save the currently active page before restoring another one.
-      saveActivePage()
+      if (saveCurrent) saveActivePage()
 
       const targetPage = pageId === null
         ? undefined
@@ -382,15 +384,16 @@ export function useEditorPagesController({
       initializeHistory(canvas)
 
       setActiveId(pageId)
+      return true
     } catch (error) {
       console.error('Unable to switch editor page:', error)
+      return false
     } finally {
       suppressHistoryRef.current = false
       setSwitching(false)
       requestAnimationFrame(resizeDisplay)
     }
-  }, [
-    switching,
+  }), [
     canvasRef,
     saveActivePage,
     serializeEditorSnapshot,
@@ -425,6 +428,18 @@ export function useEditorPagesController({
   const deletePage = useCallback((pageId: number) => {
     actionsRef.current?.delete(pageId)
   }, [])
+
+  const createBlankPage = useCallback((width: number, height: number, name: string) => {
+    return actionsRef.current?.createBlank(width, height, name) ?? Promise.resolve(false)
+  }, [])
+
+  const activate = useCallback(async (pageId: number | null) => {
+    if (actionsRef.current) {
+      await actionsRef.current.select(pageId)
+      return
+    }
+    await select(pageId)
+  }, [select])
 
   const deleteFirstPage = useCallback(async () => {
     const firstPage = itemsRef.current[0]
@@ -467,9 +482,13 @@ export function useEditorPagesController({
     delete:deletePage,
     deleteFirstPage,
     select,
+    activate,
     getSnapshot,
+    createBlankPage,
     registerActions,
     reorder,
+    moveAfter,
+    setOrder: setPageOrder,
     order: pageOrder,
   }
 }

@@ -1,11 +1,14 @@
-import { useState, type DragEvent } from "react";
+import { useCallback, useRef, useState, type DragEvent } from "react";
 import { useEditor } from "../EditorContext";
+import { getSidebarCategoryForTool } from "../model/sidebarCategories";
+import type { SidebarCategoryId } from "../model/sidebarCategories";
 import { EditorNotice, ExportDialog, PreviewDialog } from "./EditorDialogs";
 import { EditorHeader } from "./EditorHeader";
 import { EditorWorkspace } from "./EditorWorkspace";
 import { ToolPanel } from "./ToolPanel";
 import { ToolRail } from "./ToolRail";
-import type { EditorShellProps } from "../model/types";
+import { EditImageSidebar } from "./panels/EditImageSidebar";
+import type { EditorShellProps, EditorTool } from "../model/types";
 
 export function EditorShell({
   historyVersion,
@@ -14,8 +17,40 @@ export function EditorShell({
   setStageElement,
 }: EditorShellProps) {
   const { tools, canvas, pages, handleDrop } = useEditor();
+  const workspaceOpener = useRef<(workspaceId: string) => Promise<void>>(async () => {});
   const [featureSearch, setFeatureSearch] = useState("");
+  const [closedCategory, setClosedCategory] = useState<SidebarCategoryId | null>(null);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [editImageOpen, setEditImageOpen] = useState(false);
+  const inferredCategory = getSidebarCategoryForTool(tools.active);
+  const activeSidebarCategory = projectsOpen
+    ? "projects"
+    : closedCategory === inferredCategory ? null : inferredCategory;
   const showEditorTools = canvas.hasDocument || pages.activeId !== null;
+  const registerWorkspaceOpener = useCallback((opener: (workspaceId: string) => Promise<void>) => {
+    workspaceOpener.current = opener;
+  }, []);
+
+  const setActiveSidebarCategory = (category: SidebarCategoryId | null) => {
+    setEditImageOpen(false);
+    if (category === null) {
+      if (activeSidebarCategory === "projects") {
+        setProjectsOpen(false);
+        setClosedCategory(inferredCategory);
+      }
+      else setClosedCategory(inferredCategory);
+      return;
+    }
+    setClosedCategory(null);
+    setProjectsOpen(category === "projects");
+  };
+
+  const activateToolPanel = (tool: EditorTool) => {
+    setEditImageOpen(false);
+    setClosedCategory(null);
+    setProjectsOpen(false);
+    tools.setActive(tool);
+  };
 
   const handleDragOver = (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
@@ -51,12 +86,32 @@ export function EditorShell({
         }}
       />
       <section className="editor-body">
-        {showEditorTools && <ToolRail />}
-        {showEditorTools && <ToolPanel />}
+        {showEditorTools && (
+          <ToolRail
+            activeCategory={editImageOpen ? null : activeSidebarCategory}
+            setActiveCategory={setActiveSidebarCategory}
+          />
+        )}
+        {showEditorTools && editImageOpen && canvas.selectedIsImage ? (
+          <EditImageSidebar key={canvas.objects.indexOf(canvas.selected!)} onClose={() => setEditImageOpen(false)} />
+        ) : showEditorTools && activeSidebarCategory && (
+          <ToolPanel
+            activeCategory={activeSidebarCategory}
+            onClose={() => setActiveSidebarCategory(null)}
+            onOpenWorkspace={(workspaceId) => {
+              void workspaceOpener.current(workspaceId).catch((error: unknown) => {
+                tools.setNotice(error instanceof Error ? error.message : "Workspace could not be opened.");
+              });
+            }}
+          />
+        )}
         <EditorWorkspace
           historyVersion={historyVersion}
           setCanvasElement={setCanvasElement}
           setStageElement={setStageElement}
+          registerWorkspaceOpener={registerWorkspaceOpener}
+          activateToolPanel={activateToolPanel}
+          onEditImage={() => setEditImageOpen(true)}
         />
       </section>
       <EditorNotice />

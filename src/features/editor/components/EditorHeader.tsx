@@ -38,16 +38,6 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
     fabricCanvas,
     export: exportState,
   } = useEditor();
-  const copyShareLink = async () => {
-    const link = new URL(window.location.href);
-    link.searchParams.set("document", collaboration.documentId);
-    try {
-      await navigator.clipboard.writeText(link.toString());
-      tools.setNotice("Shared document link copied.");
-    } catch {
-      tools.setNotice("The share link could not be copied by this browser.");
-    }
-  };
     const normalizedSearch = featureSearch.trim().toLowerCase()
   const baseFeatureMatches = editorMode.active === "image"
     ? editorToolCategories.flatMap((category) =>
@@ -146,20 +136,22 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
 
   return (
     <header className="topbar">
-      <button
-        type="button"
-        className="brand-lockup brand-home-button"
-        onClick={() => void leaveEditor()}
-        aria-label="Go to home page"
-        title="Home"
-      >
-        <div className="brand-mark">
-          <img src={img1} alt="" width="35" height="35" />
-        </div>
+      <div className="brand-lockup">
+        <button
+          type="button"
+          className="brand-home-button"
+          onClick={() => void leaveEditor()}
+          aria-label="Go to home page"
+          title="Home"
+        >
+          <span className="brand-mark">
+            <img src={img1} alt="" width="27" height="27" />
+          </span>
+        </button>
         <span className="brand-name">
           e<span>studio</span>
         </span>
-      </button>
+      </div>
       <div className="project-title">
         <div>
           {project.isRenaming ? (
@@ -266,17 +258,6 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
             <FolderOpen size={17} />
           </button>
         )}
-        {collaboration.documentId ? (
-          <button
-            className="icon-button"
-            type="button"
-            title="Copy shared document link"
-            aria-label="Copy shared document link"
-            onClick={() => void copyShareLink()}
-          >
-            <Share2 size={17} />
-          </button>
-        ) : null}
         {/* Temporarily disabled: create shared document / CloudUpload button.
         {canvas.hasImage && collaboration.enabled ? (
           <button
@@ -290,10 +271,11 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
           </button>
         ) : null}
         */}
-        {(collaboration.documentId || collaboration.storageOnlyActive) && (
+        {collaboration.enabled && (
           <span
             className="collaboration-presence"
-            title={`${collaboration.activeUsers} guest clients connected`}
+            title={`${collaboration.activeUsers} friends connected`}
+            aria-label={`${collaboration.activeUsers} friends connected`}
           >
             <Users size={15} /> {collaboration.activeUsers}
           </span>
@@ -318,7 +300,15 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
         </button>
         <span className="action-divider" />
         <button className="preview-button" onClick={preview.show} disabled={!canvas.hasDocument} title="Preview" aria-label="Preview"><Eye size={16} /> Preview</button>
-        <button className="preview-button" onClick={() => void exportState.share()} disabled={!canvas.hasDocument || exportState.shareBusy} title="Share edited image"><Share2 size={16} /> {exportState.shareBusy ? 'Preparing…' : 'Share'}</button>
+        <button
+          className="preview-button"
+          onClick={() => void exportState.share()}
+          disabled={!canvas.hasDocument || exportState.shareBusy}
+          title="Share edited image"
+          aria-label="Share edited image"
+        >
+          <Share2 size={16} /> {exportState.shareBusy ? "Preparing…" : "Share"}
+        </button>
         <button className="download-button" onClick={() => exportState.setOpen(true)} disabled={!canvas.hasDocument}><Download size={16} /> Export</button>
       </div>
     </header>

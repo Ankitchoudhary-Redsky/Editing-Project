@@ -33,7 +33,7 @@ export function getSocketClient() {
         transports: ["websocket", "polling"],
         autoConnect: true,
         reconnection: true,
-        reconnectionAttempts: 5,
+        reconnectionAttempts: Infinity,
         reconnectionDelay: 500,
         reconnectionDelayMax: 5000,
       },

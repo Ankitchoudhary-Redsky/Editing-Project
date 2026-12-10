@@ -11,7 +11,7 @@ export function SignaturePanel() {
   const { canvas, fabricCanvas, tools, text } = useEditor()
   const signatureFileRef = useRef<HTMLInputElement>(null)
   const drawingCanvasRef = useRef<HTMLCanvasElement>(null)
-  const [mode, setMode] = useState<SignatureMode>('upload')
+  const [mode, setMode] = useState<SignatureMode>('text')
   const [inkColor, setInkColor] = useState('#263d32')
   const [hasDrawing, setHasDrawing] = useState(false)
   const isDrawing = useRef(false)
@@ -133,14 +133,14 @@ export function SignaturePanel() {
         aria-label="Upload signature image"
       />
       <div className="signature-mode-tabs" role="group" aria-label="Signature method">
-        <button type="button" className={mode === 'upload' ? 'active' : ''} aria-pressed={mode === 'upload'} onClick={() => setMode('upload')}>
-          <ImageUp size={15} /> Upload
+        <button type="button" className={mode === 'text' ? 'active' : ''} aria-pressed={mode === 'text'} onClick={() => setMode('text')}>
+          <Type size={15} /> Text
         </button>
         <button type="button" className={mode === 'draw' ? 'active' : ''} aria-pressed={mode === 'draw'} onClick={() => setMode('draw')}>
           <Pencil size={15} /> Draw
         </button>
-        <button type="button" className={mode === 'text' ? 'active' : ''} aria-pressed={mode === 'text'} onClick={() => setMode('text')}>
-          <Type size={15} /> Text
+        <button type="button" className={mode === 'upload' ? 'active' : ''} aria-pressed={mode === 'upload'} onClick={() => setMode('upload')}>
+          <ImageUp size={15} /> Upload
         </button>
       </div>
       {mode === 'upload' && (
@@ -187,7 +187,7 @@ export function SignaturePanel() {
       {mode === 'text' && (
         <>
           <label className="field-label">
-            Name
+            Full name
             <input
               value={signatureName}
               onChange={(event) => {

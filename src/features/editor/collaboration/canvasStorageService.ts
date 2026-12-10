@@ -28,6 +28,23 @@ export async function uploadOriginalImage(documentId: string, file: File) {
   return { storagePath: data.path, storageBucket: CANVAS_STORAGE_BUCKET };
 }
 
+export async function replaceOriginalImage(
+  storagePath: string,
+  storageBucket: string,
+  file: File,
+) {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.storage
+    .from(storageBucket)
+    .upload(storagePath, file, {
+      cacheControl: "3600",
+      contentType: file.type,
+      upsert: true,
+    });
+
+  if (error) throw error;
+}
+
 export function getCanvasAssetUrl(
   storagePath: string,
   storageBucket = CANVAS_STORAGE_BUCKET,

@@ -7,6 +7,7 @@
     "dev": "vite --host",
     "collab-server": "node backend/server.js",
     "test:collab": "node --test backend/socket/*.test.js",
+    "test:editor": "node --experimental-strip-types --test src/features/editor/collaboration/pageDocumentState.test.mjs src/features/editor/collaboration/canvasStoragePaths.test.mjs src/features/editor/operations/EditableThreeDShape.test.mjs src/features/editor/operations/pageWorkspaceState.test.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "generate:3d-emojis": "node scripts/generate-3d-emoji-models.mjs",

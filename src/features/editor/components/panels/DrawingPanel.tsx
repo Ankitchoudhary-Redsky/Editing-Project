@@ -10,7 +10,11 @@ const brushModes = [
   { id: 'marker', label: 'Marker', sample: 'marker', icon: Brush },
   { id: 'highlighter', label: 'Highlighter', sample: 'highlighter', icon: Highlighter },
 ] as const
-export function DrawingPanel() {
+type DrawingPanelProps = {
+  section?: 'pencil' | 'table'
+}
+
+export function DrawingPanel({ section }: DrawingPanelProps) {
   const { canvas, drawing, table, tools } = useEditor()
   const isDisabled = !canvas.hasDocument
   const [brushMenuOpen, setBrushMenuOpen] = useState(false)
@@ -23,6 +27,8 @@ export function DrawingPanel() {
     { id: 'magic-remover', label: 'Object removal', icon: WandSparkles },
     { id: 'lasso', label: 'Freehand Select', icon: Lasso },
   ] as const
+  const showDrawingOptions = section === 'pencil' || (section === undefined && !table.editing)
+  const showTableOptions = section === 'table' || (section === undefined && table.editing)
 
   useEffect(() => {
     if (!brushMenuOpen) return
@@ -59,7 +65,7 @@ export function DrawingPanel() {
   }
   return (
     <div className="panel-content">
-      <div className="drawing-mode-grid" role="group" aria-label="Drawing mode">
+      {showDrawingOptions && <div className="drawing-mode-grid" role="group" aria-label="Drawing mode">
         {modes.map((mode) => {
           const Icon = mode.icon
           const isBrushMode = ['pencil', 'sketch', 'marker', 'highlighter'].includes(drawing.activeMode)
@@ -91,7 +97,7 @@ export function DrawingPanel() {
             </button>
           )
         })}
-      </div>
+      </div>}
       {brushMenuOpen && createPortal(
         <div
           ref={brushMenuRef}
@@ -118,13 +124,13 @@ export function DrawingPanel() {
         </div>,
         document.body,
       )}
-      <p className="panel-note">
+      {showDrawingOptions && <p className="panel-note">
         {table.editing ? 'Table editing' : isDisabled ? 'Add a layer to enable drawing tools.' : (drawing.activeMode === 'magic-remover' || drawing.activeMode === 'lasso') && !canvas.hasImage ? 'Add an image layer for pixel removal or freehand selection.' : drawingModeDescriptions[drawing.activeMode]}
-      </p>
-      {canvas.hasDocument && !canvas.hasImage && (
+      </p>}
+      {showDrawingOptions && canvas.hasDocument && !canvas.hasImage && (
         <p className="panel-note">Object removal and freehand selection require an image layer.</p>
       )}
-      {drawing.activeMode !== 'lasso' && !table.editing && (
+      {showDrawingOptions && drawing.activeMode !== 'lasso' && !table.editing && (
         <>
           {drawing.activeMode !== 'eraser' && drawing.activeMode !== 'magic-remover' && (
             <label className="field-label">
@@ -150,7 +156,7 @@ export function DrawingPanel() {
           </label>
         </>
       )}
-      {drawing.activeMode === 'lasso' && (
+      {showDrawingOptions && drawing.activeMode === 'lasso' && (
         <div className="drawing-selection-actions">
           <button type="button" className="secondary-button" disabled={!canvas.hasImage} onClick={drawing.clearSelection}>
             Clear selection
@@ -160,7 +166,7 @@ export function DrawingPanel() {
           </button>
         </div>
       )}
-      <section className="table-panel" aria-label="Table editor">
+      {showTableOptions && <section className="table-panel" aria-label="Table editor">
         <div className="table-panel-heading">
           <strong>Table</strong>
           {table.tables.length > 0 && <span>{table.tables.length} total</span>}
@@ -213,7 +219,7 @@ export function DrawingPanel() {
             </label>
           </>
         )}
-      </section>
+      </section>}
     </div>
   )
 }

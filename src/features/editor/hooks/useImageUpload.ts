@@ -44,6 +44,7 @@ export function useImageUpload({
     file?: File,
     onProgress?: (progress: number) => void,
     options?: { replaceExisting?: boolean },
+    documentId?: string,
   ): Promise<string | null> {
     if (!file) return null;
     const requestId = ++uploadRequestRef.current;
@@ -75,6 +76,8 @@ export function useImageUpload({
       setBackgroundProgress("");
       const canvas = canvasRef.current;
       if (!canvas) return null;
+      // const pageWidth = canvas.getWidth() || DEFAULT_PAGE_WIDTH;
+      // const pageHeight = canvas.getHeight() || DEFAULT_PAGE_HEIGHT;
 
       if (options?.replaceExisting) await beforeReplaceCanvas?.();
       else await beforeAddImage?.();
@@ -115,6 +118,7 @@ export function useImageUpload({
         setResizeDimensions(pageWidth, pageHeight);
       }
       canvas.backgroundColor = "rgba(0,0,0,0)";
+      imageObjectRef.current = image;
       fitImageInsideCanvas(image, pageWidth, pageHeight);
       image.set({
         isBaseImage: becomesBaseImage,
@@ -142,6 +146,7 @@ export function useImageUpload({
         filterIntensityRef.current = 100
         setSelectedFilter("original")
         setFilterIntensity(100)
+        setDimensions({ width: pageWidth, height: pageHeight })
         setImageThumbnail(thumbnail)
         setBrightness(0)
         setContrast(0)
@@ -153,18 +158,8 @@ export function useImageUpload({
       resizeDisplay();
       suppressHistoryRef.current = false
       syncObjects();
+      await onUploadedImage?.(file, documentId);
       onProgress?.(100);
-      if (onUploadedImage) {
-        void Promise.resolve()
-          .then(() => onUploadedImage(file))
-          .catch((error: unknown) => {
-            if (requestId !== uploadRequestRef.current) return;
-            const message = error instanceof Error
-              ? error.message
-              : "The shared image upload failed.";
-            setNotice(`Image is ready locally, but cloud saving failed: ${message}`);
-          });
-      }
     } catch (error) {
       if (requestId === uploadRequestRef.current) {
         const message =

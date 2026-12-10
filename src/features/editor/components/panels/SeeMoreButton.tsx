@@ -5,13 +5,15 @@ type SeeMoreButtonProps = {
 
 export function SeeMoreButton({ expanded, onClick }: SeeMoreButtonProps) {
   return (
-    <button
+    <div className="see-more-row">
+      <button
         type="button"
-        className="secoondary-button full-button"
+        className="see-more-button"
         aria-expanded={expanded}
         onClick={onClick}
-    >
-      {expanded ? 'See less' : 'See more'}
-    </button>
+      >
+        {expanded ? 'See less' : 'See all'}
+      </button>
+    </div>
   )
 }

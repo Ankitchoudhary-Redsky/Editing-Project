@@ -106,10 +106,11 @@ export function StickersPanel() {
                 <h4>{collection.title}</h4>
                 <button
                   type="button"
+                  className="see-more-button"
                   onClick={() => toggleCollection(collection.title)}
                   aria-expanded={expanded}
                 >
-                  {expanded ? 'Show less' : 'See all'}
+                  {expanded ? 'See less' : 'See all'}
                 </button>
               </div>
               <div className="sticker-grid">

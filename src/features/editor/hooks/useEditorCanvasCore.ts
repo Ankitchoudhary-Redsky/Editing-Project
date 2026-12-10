@@ -20,6 +20,7 @@ function getCanvasDisplayScale(canvas: Canvas) {
 
 function applySelectionControlStyle(canvas: Canvas, object: FabricObject) {
   const displayScale = Math.max(getCanvasDisplayScale(canvas), 0.001);
+  const hasThreeDRotationControl = Boolean(object.controls.rotate3d);
   const selectionStyle = {
     borderColor: "#2c7660",
     borderScaleFactor: SELECTION_BORDER_SCALE / displayScale,
@@ -39,14 +40,27 @@ function applySelectionControlStyle(canvas: Canvas, object: FabricObject) {
     object.cornerStyle !== selectionStyle.cornerStyle ||
     object.transparentCorners !== selectionStyle.transparentCorners ||
     object.hasBorders !== true ||
-    object.hasControls !== false
+    object.hasControls !== hasThreeDRotationControl
   ) {
     object.set({
       ...selectionStyle,
       hasBorders: false,
-      hasControls: false,
+      hasControls: hasThreeDRotationControl,
       drawBordersInFront: true,
     });
+    if (hasThreeDRotationControl) {
+      object.setControlsVisibility({
+        tl: false,
+        tr: false,
+        bl: false,
+        br: false,
+        ml: false,
+        mt: false,
+        mr: false,
+        mb: false,
+        mtr: false,
+      });
+    }
     return true;
   }
   return false;

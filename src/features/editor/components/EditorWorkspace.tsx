@@ -1,5 +1,6 @@
 import { 
   Eraser,
+  Blend,
   GripVertical,
   Fullscreen,
   LockKeyhole,
@@ -13,30 +14,38 @@ import {
   UnlockKeyhole,
   Upload,
   Copy, CopyPlus, Rotate3D, RotateCcw, RotateCw,
-  Ellipsis, AlignLeft, AlignCenter, AlignRight, Download, Link2,
+  Ellipsis, AlignLeft, AlignCenter, AlignRight, Bold, Italic, Underline, Strikethrough, Minus, Plus, Download, Link2,
   ExternalLink, MessageSquare, Layers3, ChevronRight, Clipboard, ClipboardPaste,
-  Paintbrush as PaintbrushIcon, BookmarkPlus,
+  Paintbrush as PaintbrushIcon, BookmarkPlus, Crop, FlipHorizontal2,
+  FlipVertical2, SlidersHorizontal, ChartNoAxesColumnIncreasing,
 } from "lucide-react";
 import { createPortal } from 'react-dom'
 import type { DragEvent, PointerEvent as ReactPointerEvent, ReactNode, Ref } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { controlsUtils, FabricImage, Point, util, type FabricObject, type Transform } from 'fabric'
+import { controlsUtils, FabricImage, filters, StaticCanvas, Point, util, type FabricObject, type Transform } from 'fabric'
 import { UploadLanding } from "./UploadLanding";
 import { useEditor } from '../EditorContext'
 import { useTemplateFeature } from '../../templates/components/TemplateFeatureContext'
-import { BACKGROUND_IMAGE_NAME, BASE_IMAGE_PROPERTY, DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH, isDrawingLayerName } from '../model/constants'
+import { BACKGROUND_IMAGE_NAME, BASE_IMAGE_PROPERTY, DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH, isDrawingLayerName, resolveImageSourceToken, shapeNames, textFontFamilies } from '../model/constants'
 import { objectName } from '../model/objectName'
-import type { CanvasSurfaceProps, DrawingMode } from '../model/types'
+import type { CanvasSurfaceProps, DrawingMode, EditorTool, ShapeKind } from '../model/types'
+import { buildShapeObject } from '../operations/shapeObjects'
 import { getThreeDRotation, isThreeDRotatable, updateThreeDRotation } from '../operations/threeDShapes'
+import { attachPageDocumentId, enqueuePageOperation, mapDocumentOrderToPageIds, mapPageIdsToDocumentOrder, resolvePageDocumentId, resolvePageDragSource } from '../operations/pageWorkspaceState'
+import { markPageDocumentDeleted, unmarkPageDocumentDeleted } from '../operations/projectStorage'
+import { listCanvasWorkspaces } from '../collaboration/canvasDocumentService'
+import { getGuestClientId, getSocketClient } from '../collaboration/socketClient'
 import type { ThreeDRotation } from '../operations/threeDShapes'
 import ImageMusicVideoExport from './ImageMusicVideoExport'
 import { LayersRail } from "./ToolRail";
 
-const PAGE_ALREADY_HAS_IMAGE_NOTICE = 'This page already has an image. Remove it before adding another.'
 
 type EditorWorkspaceProps = {
   setCanvasElement: (element: HTMLCanvasElement | null) => void
   setStageElement: (element: HTMLDivElement | null) => void
+  registerWorkspaceOpener: (opener: (workspaceId: string) => Promise<void>) => void
+  activateToolPanel: (tool: EditorTool) => void
+  onEditImage: () => void
 }
 
 type WorkspaceCanvasSurfaceProps = CanvasSurfaceProps & {
@@ -114,7 +123,7 @@ function CanvasSurface({
       style={{
         width: `${width}px`,
         height: `${height}px`,
-        transform: `translate(-50%, -50%) scale(${scale})`,
+        transform: `translate(-50%, calc(-50% + 16px)) scale(${scale})`,
         transformOrigin: "center center",
       }}
       onDragOver={onDragOver}
@@ -179,10 +188,50 @@ type DraggedPageImage = {
   height: number
 }
 
+async function createWorkspacePagePreview(
+  scene: Record<string, unknown>,
+  width: number,
+  height: number,
+  imageUrl: string,
+  originalImageObjectId: string,
+) {
+  const previewScene = structuredClone(scene)
+  const objects = previewScene.objects
+  if (Array.isArray(objects)) {
+    for (const sceneObject of objects) {
+      if (!sceneObject || typeof sceneObject !== 'object') continue
+      const object = sceneObject as Record<string, unknown>
+      if (object.collabId === originalImageObjectId && imageUrl) {
+        object.src = imageUrl
+        object.crossOrigin = 'anonymous'
+      }
+    }
+  }
+
+  const previewCanvas = new StaticCanvas(document.createElement('canvas'), {
+    width,
+    height,
+    enableRetinaScaling: false,
+  })
+  try {
+    await previewCanvas.loadFromJSON(previewScene)
+    previewCanvas.renderAll()
+    return previewCanvas.toDataURL({
+      format: 'png',
+      multiplier: Math.min(0.2, 240 / Math.max(width, height)),
+    })
+  } finally {
+    await previewCanvas.dispose()
+  }
+}
+
 export function EditorWorkspace({
   historyVersion,
   setCanvasElement,
   setStageElement,
+  registerWorkspaceOpener,
+  activateToolPanel,
+  onEditImage,
 }: EditorWorkspaceProps & { historyVersion: number }) {
   const { setSaveDialogOpen } = useTemplateFeature()
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -190,9 +239,12 @@ export function EditorWorkspace({
     canvas,
     fabricCanvas,
     tools,
+    crop,
+    background,
     editorMode,
     videoClip,
     drawing,
+    text,
     draggingFile,
     table,
     shapes,
@@ -202,21 +254,59 @@ export function EditorWorkspace({
       items: addedPages,
       setItems: setAddedPages,
       activeId: activePageId,
+      setActiveId: setActivePageId,
       switching: pagesSwitching,
       pageOnePreview,
-      select: activatePage,
+      select: selectPage,
       getSnapshot: getPageSnapshot,
       getPersistedState: getPersistedPageState,
       saveActivePage,
       registerActions: registerPageActions,
       order: pageOrder,
       reorder: reorderPages,
+      moveAfter: movePageAfterSource,
+      setOrder: setPageOrder,
     },
   } = useEditor()
-  const { createBlankWorkspace } = collaboration
+  const {
+    documentId: collaborationDocumentId,
+    openDocument: openCollaborationDocument,
+    createPageDocument,
+    createBlankWorkspace,
+    flushPendingSave,
+    deletePageDocument,
+    refreshDocument,
+    resetCanvasDiffBaseline,
+    setPageActivationInProgress,
+    workspaceItems,
+    persistWorkspacePageOrder,
+  } = collaboration
+  const safeWorkspaceItems = Array.isArray(workspaceItems) ? workspaceItems : []
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const [showFullScreen, setShowFullScreen] = useState(false);
+  const [imageTintColor, setImageTintColor] = useState('#e84a5f')
+  const [flipMenuPosition, setFlipMenuPosition] = useState<{ left: number; top: number } | null>(null)
+  const flipButtonRef = useRef<HTMLButtonElement | null>(null)
+  const flipMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!flipMenuPosition) return
+    const dismissOnOutsideClick = (event: PointerEvent) => {
+      if (
+        !flipButtonRef.current?.contains(event.target as Node) &&
+        !flipMenuRef.current?.contains(event.target as Node)
+      ) setFlipMenuPosition(null)
+    }
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setFlipMenuPosition(null)
+    }
+    document.addEventListener('pointerdown', dismissOnOutsideClick)
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOnOutsideClick)
+      document.removeEventListener('keydown', dismissOnEscape)
+    }
+  }, [flipMenuPosition])
   const [uploadingInitialImage, setUploadingInitialImage] = useState(false);
   const [dropTargetPageId, setDropTargetPageId] = useState<number | 'first' | null>(null)
   const [objectMenuOpen, setObjectMenuOpen] = useState(false)
@@ -234,6 +324,9 @@ export function EditorWorkspace({
   const pasteCountRef = useRef(0)
   const copiedStyleRef = useRef<Record<string, unknown> | null>(null)
   const floatingToolbarRef = useRef<HTMLDivElement | null>(null)
+  const selectedImageActionToolbarRef = useRef<HTMLDivElement | null>(null)
+  const selectedTextFormatToolbarRef = useRef<HTMLDivElement | null>(null)
+  const selectedTextActionToolbarRef = useRef<HTMLDivElement | null>(null)
   const resizeDragRef = useRef<{
     pointerId: number
     handle: string
@@ -248,7 +341,6 @@ export function EditorWorkspace({
     selected: FabricObject
     transform: Transform
   } | null>(null)
-  const [toolbarPlacement, setToolbarPlacement] = useState<{ selected: FabricObject; below: boolean } | null>(null)
   const [rotationHandlePlacement, setRotationHandlePlacement] = useState<{
     selected: FabricObject
     side: RotationHandleSide
@@ -261,6 +353,7 @@ export function EditorWorkspace({
     maxHeight: number
     submenuOpensLeft: boolean
   } | null>(null)
+  const [rootPageDocumentId, setRootPageDocumentId] = useState('')
   const nextPageIdRef = useRef(2)
   const pageUploadInputsRef = useRef(new Map<number, HTMLInputElement>())
   const firstPageUploadInputRef = useRef<HTMLInputElement | null>(null)
@@ -272,6 +365,13 @@ export function EditorWorkspace({
   const canvasSurfaceRef = useRef<HTMLDivElement | null>(null)
   const pendingPageScrollRef = useRef<number | null>(null)
   const pendingPageSelectRef = useRef<number | null>(null)
+  const lastWorkspaceOrderRef = useRef('')
+  const previousWorkspaceConnectionRef = useRef(collaboration.connectionStatus)
+  const rootPageDocumentIdRef = useRef("")
+  const pageDocumentPromisesRef = useRef(new Map<number, Promise<string>>())
+  const pageRefreshVersionsRef = useRef(new Map<string, number>())
+  const deletedRemotePageIdsRef = useRef(new Set<string>())
+  const pageActivationQueueRef = useRef(Promise.resolve())
   const rotationDragRef = useRef<{
     pointerId: number
     x: number
@@ -308,6 +408,143 @@ export function EditorWorkspace({
   const currentZoom = canvas.zoom;
   const setZoom = canvas.setZoom;
 
+  const ensurePageDocument = useCallback(async (pageId: number, name: string) => {
+    const existingPage = addedPages.find((page) => page.id === pageId)
+    if (existingPage?.documentId) return existingPage.documentId
+    let pending = pageDocumentPromisesRef.current.get(pageId)
+    if (!pending) {
+      if (!collaboration.enabled) return undefined
+      pending = createPageDocument(name, DEFAULT_PAGE_WIDTH, DEFAULT_PAGE_HEIGHT)
+        .then((document) => document.id)
+      pageDocumentPromisesRef.current.set(pageId, pending)
+      void pending.then((documentId) => {
+        setAddedPages((pages) => pages.map((page) => page.id === pageId
+          ? { ...page, documentId }
+          : page))
+      }).catch((error) => {
+        pageDocumentPromisesRef.current.delete(pageId)
+        tools.setNotice(error instanceof Error
+          ? `Page is local, but cloud page creation failed: ${error.message}`
+          : 'Page is local, but cloud page creation failed.')
+      })
+    }
+    const documentId = await pending
+    if (documentId) {
+      setAddedPages((pages) => attachPageDocumentId(pages, pageId, documentId))
+      pageDocumentPromisesRef.current.delete(pageId)
+    }
+    return documentId
+  }, [addedPages, collaboration.enabled, createPageDocument, setAddedPages, tools])
+
+  const loadWorkspacePagePreview = useCallback(async (documentId: string) => {
+    const { document, imageUrl } = await refreshDocument(documentId)
+    const state = document.document as {
+      width: number
+      height: number
+      scene: Record<string, unknown>
+      originalImageObjectId: string
+    }
+    const preview = await createWorkspacePagePreview(
+      state.scene,
+      state.width,
+      state.height,
+      imageUrl,
+      state.originalImageObjectId,
+    )
+    setAddedPages((pages) => pages.map((page) => page.documentId === documentId
+      ? { ...page, preview, imageUrl: imageUrl || page.imageUrl }
+      : page))
+  }, [refreshDocument, setAddedPages])
+
+  const openWorkspaceDocument = useCallback(async (documentId: string, workspaceId?: string) => {
+    await openCollaborationDocument(documentId)
+    rootPageDocumentIdRef.current = documentId
+    setRootPageDocumentId(documentId)
+    const workspace = safeWorkspaceItems.find((item) => item.id === workspaceId) ??
+      safeWorkspaceItems.find((item) => item.firstPageDocumentId === documentId)
+    if (!workspace) return
+
+    const nextPages = workspace.pages
+      .filter((page) => page.id !== documentId)
+      .map((page, index) => ({
+        id: index + 2,
+        documentId: page.id,
+        fileName: page.name,
+        imageUrl: page.imageUrl || undefined,
+        width: DEFAULT_PAGE_WIDTH,
+        height: DEFAULT_PAGE_HEIGHT,
+      }))
+    setAddedPages(nextPages)
+    setPageOrder(mapDocumentOrderToPageIds(workspace.pageOrder, documentId, nextPages))
+    setActivePageId(null)
+    lastWorkspaceOrderRef.current = JSON.stringify(workspace.pageOrder)
+    for (const page of nextPages) {
+      if (page.documentId) {
+        void loadWorkspacePagePreview(page.documentId).catch(() => undefined)
+      }
+    }
+  }, [loadWorkspacePagePreview, openCollaborationDocument, safeWorkspaceItems, setAddedPages, setActivePageId, setPageOrder])
+
+  useEffect(() => {
+    registerWorkspaceOpener(async (workspaceId) => {
+      const workspace = safeWorkspaceItems.find((item) => item.id === workspaceId)
+      if (!workspace) return
+      await openWorkspaceDocument(workspace.firstPageDocumentId, workspace.id)
+    })
+  }, [openWorkspaceDocument, registerWorkspaceOpener, safeWorkspaceItems])
+
+  const createWorkspaceCanvas = useCallback(async (width: number, height: number) => {
+    const created = await createBlankWorkspace(width, height)
+    if (created?.id) {
+      rootPageDocumentIdRef.current = created.id
+      setRootPageDocumentId(created.id)
+      setActivePageId(null)
+      setAddedPages([])
+      setPageOrder([null])
+    }
+    return created
+  }, [createBlankWorkspace, setAddedPages, setActivePageId, setPageOrder])
+
+  const activatePage = useCallback((pageId: number | null, afterActivation?: () => Promise<void>) => {
+    const activation = enqueuePageOperation(pageActivationQueueRef, async () => {
+      const previousPageId = activePageId
+      const previousDocumentId = collaborationDocumentId
+      let selectedPage = false
+      setPageActivationInProgress(true)
+      try {
+        await flushPendingSave()
+        saveActivePage()
+        const targetDocumentId = pageId === null
+          ? rootPageDocumentIdRef.current
+          : await ensurePageDocument(pageId, `Page ${pageId}`)
+        const selected = await selectPage(pageId, false)
+        if (!selected) return
+        selectedPage = true
+        if (targetDocumentId) {
+          await openCollaborationDocument(targetDocumentId, false, pageId === null)
+        }
+        resetCanvasDiffBaseline()
+      } catch (error) {
+        if (selectedPage) {
+          try {
+            await selectPage(previousPageId, false)
+            if (previousDocumentId) {
+              await openCollaborationDocument(previousDocumentId, false)
+            }
+            resetCanvasDiffBaseline()
+          } catch {
+            // Preserve the activation error; the rollback is best-effort.
+          }
+        }
+        throw error
+      } finally {
+        setPageActivationInProgress(false)
+      }
+      await afterActivation?.()
+    })
+    return activation
+  }, [activePageId, collaborationDocumentId, ensurePageDocument, flushPendingSave, openCollaborationDocument, resetCanvasDiffBaseline, saveActivePage, selectPage, setPageActivationInProgress])
+
   const scrollToPage = useCallback((pageId: number | null) => {
     const pageElement = thumbnailElementsRef.current.get(pageId)
     const stripElement = thumbnailStripRef.current
@@ -325,9 +562,52 @@ export function EditorWorkspace({
     stripElement.scrollTo({ left: Math.max(0, targetScrollLeft), behavior: 'smooth' })
   }, [])
 
+  const refreshWorkspacePage = useCallback(async (documentId: string) => {
+    if (deletedRemotePageIdsRef.current.has(documentId)) return
+    const requestVersion = (pageRefreshVersionsRef.current.get(documentId) ?? 0) + 1
+    pageRefreshVersionsRef.current.set(documentId, requestVersion)
+    try {
+      const { document, imageUrl } = await refreshDocument(documentId)
+      if (
+        pageRefreshVersionsRef.current.get(documentId) !== requestVersion ||
+        deletedRemotePageIdsRef.current.has(documentId)
+      ) return
+      const state = document.document as { width: number; height: number; scene: Record<string, unknown> }
+      const snapshot = JSON.stringify({
+        width: state.width,
+        height: state.height,
+        scene: state.scene,
+        editor: { filterId: 'original', filterIntensity: 100 },
+      })
+      setAddedPages((pages) => pages.map((page) => page.documentId === documentId
+        ? {
+            ...page,
+            snapshot,
+            width: state.width,
+            height: state.height,
+            imageSource: imageUrl,
+            imageUrl: imageUrl || page.imageUrl,
+            fileName: document.name,
+          }
+        : page))
+    } catch (error) {
+      if (pageRefreshVersionsRef.current.get(documentId) !== requestVersion) return
+      tools.setNotice(error instanceof Error
+        ? `A changed page could not be refreshed: ${error.message}`
+        : 'A changed page could not be refreshed.')
+    }
+  }, [refreshDocument, setAddedPages, tools])
+
   useEffect(() => () => {
     pageObjectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
   }, [])
+
+  useEffect(() => {
+    if (activePageId === null && collaborationDocumentId && !rootPageDocumentIdRef.current) {
+      rootPageDocumentIdRef.current = collaborationDocumentId
+    }
+  }, [activePageId, collaborationDocumentId])
+
   useEffect(() => {
     nextPageIdRef.current = Math.max(
       nextPageIdRef.current,
@@ -349,12 +629,225 @@ export function EditorWorkspace({
       }
     }
   }, [addedPages, activatePage, pagesSwitching, scrollToPage])
+
   useEffect(() => {
-    if (!pagesSwitching) saveActivePage()
-  }, [historyVersion, pagesSwitching, saveActivePage])
+    if (editorMode.active === 'image' && !pagesSwitching) saveActivePage()
+  }, [editorMode.active, historyVersion, pagesSwitching, saveActivePage])
+
   useEffect(() => {
     scrollToPage(activePageId)
   }, [activePageId, scrollToPage])
+
+  const activeWorkspace = safeWorkspaceItems.find((workspace) =>
+    workspace.firstPageDocumentId === rootPageDocumentId ||
+    workspace.pages.some((page) => page.id === rootPageDocumentId),
+  )
+
+  useEffect(() => {
+    if (!activeWorkspace || !rootPageDocumentId) return
+    const documentIds = mapPageIdsToDocumentOrder(pageOrder, rootPageDocumentId, addedPages)
+    if (!documentIds || documentIds.length !== addedPages.length + 1) return
+    const signature = JSON.stringify(documentIds)
+    const reconnected = collaboration.connectionStatus === 'connected' &&
+      previousWorkspaceConnectionRef.current !== 'connected'
+    previousWorkspaceConnectionRef.current = collaboration.connectionStatus
+    if (signature === lastWorkspaceOrderRef.current && !reconnected) return
+    lastWorkspaceOrderRef.current = signature
+    void persistWorkspacePageOrder(documentIds).catch((error) => {
+      lastWorkspaceOrderRef.current = ''
+      tools.setNotice(error instanceof Error
+        ? `Page order could not be saved: ${error.message}`
+        : 'Page order could not be saved.')
+    })
+  }, [activeWorkspace, addedPages, collaboration.connectionStatus, pageOrder, persistWorkspacePageOrder, rootPageDocumentId, tools])
+
+  useEffect(() => {
+    if (!activeWorkspace || !rootPageDocumentId) return
+    const socket = getSocketClient()
+    const clientId = getGuestClientId()
+    const workspaceId = activeWorkspace.id
+
+    const handlePageOrder = (message: {
+      workspaceId: string
+      documentIds: string[]
+      clientId: string
+    }) => {
+      if (message.workspaceId !== workspaceId || message.clientId === clientId) return
+      const nextOrder = mapDocumentOrderToPageIds(
+        message.documentIds,
+        rootPageDocumentId,
+        addedPages,
+      )
+      const resolved = mapPageIdsToDocumentOrder(nextOrder, rootPageDocumentId, addedPages)
+      if (!resolved || resolved.length !== message.documentIds.length) {
+        void listCanvasWorkspaces().then((workspaces) => {
+          const current = workspaces.find((item) => item.id === workspaceId)
+          if (!current) return
+          const previousByDocumentId = new Map(addedPages.map((page) => [page.documentId, page]))
+          const nextPages = current.pages
+            .filter((page) => page.id !== rootPageDocumentId && !deletedRemotePageIdsRef.current.has(page.id))
+            .map((page) => previousByDocumentId.get(page.id) ?? {
+              id: nextPageIdRef.current++,
+              documentId: page.id,
+              fileName: page.name,
+              imageUrl: page.imageUrl || undefined,
+              width: DEFAULT_PAGE_WIDTH,
+              height: DEFAULT_PAGE_HEIGHT,
+            })
+          const pendingLocalPages = addedPages.filter((page) =>
+            !page.documentId,
+          )
+          const reconciledPages = [...nextPages, ...pendingLocalPages]
+          lastWorkspaceOrderRef.current = JSON.stringify(message.documentIds)
+          setAddedPages(reconciledPages)
+          setPageOrder(mapDocumentOrderToPageIds(message.documentIds, rootPageDocumentId, reconciledPages))
+        }).catch((error: unknown) => {
+          tools.setNotice(error instanceof Error
+            ? `Workspace order could not be refreshed: ${error.message}`
+            : 'Workspace order could not be refreshed.')
+        })
+        return
+      }
+      lastWorkspaceOrderRef.current = JSON.stringify(message.documentIds)
+      setPageOrder(nextOrder)
+    }
+
+    const handlePageAdded = (message: {
+      workspaceId: string
+      documentId: string
+      name: string
+      imageUrl: string
+      clientId: string
+    }) => {
+      if (
+        message.workspaceId !== workspaceId ||
+        message.clientId === clientId ||
+        addedPages.some((page) => page.documentId === message.documentId) ||
+        deletedRemotePageIdsRef.current.has(message.documentId)
+      ) return
+      const localId = nextPageIdRef.current++
+      setAddedPages((pages) => pages.some((page) => page.documentId === message.documentId)
+        ? pages
+        : [...pages, {
+            id: localId,
+            documentId: message.documentId,
+            fileName: message.name,
+            imageUrl: message.imageUrl || undefined,
+            width: DEFAULT_PAGE_WIDTH,
+            height: DEFAULT_PAGE_HEIGHT,
+          }])
+      void refreshWorkspacePage(message.documentId)
+    }
+
+    const handlePageChanged = (message: {
+      workspaceId: string
+      documentId: string
+      clientId: string
+    }) => {
+      if (
+        message.workspaceId !== workspaceId ||
+        message.clientId === clientId ||
+        deletedRemotePageIdsRef.current.has(message.documentId)
+      ) return
+      void refreshWorkspacePage(message.documentId)
+    }
+
+    const handlePageDeleted = (message: {
+      workspaceId: string
+      documentId: string
+      clientId: string
+    }) => {
+      if (message.workspaceId !== workspaceId || message.clientId === clientId) return
+      deletedRemotePageIdsRef.current.add(message.documentId)
+      markPageDocumentDeleted(message.documentId)
+      pageRefreshVersionsRef.current.set(
+        message.documentId,
+        (pageRefreshVersionsRef.current.get(message.documentId) ?? 0) + 1,
+      )
+      if (message.documentId === rootPageDocumentId) {
+        void (async () => {
+          const workspaces = await listCanvasWorkspaces()
+          const current = workspaces.find((item) => item.id === workspaceId)
+          if (!current) return
+
+          const activeDocumentId = activePageId === null
+            ? undefined
+            : addedPages.find((page) => page.id === activePageId)?.documentId
+          if (activePageId !== null) saveActivePage()
+          setActivePageId(null)
+          const previousByDocumentId = new Map(addedPages.map((page) => [page.documentId, page]))
+          const nextPages = current.pages
+            .filter((page) => page.id !== current.firstPageDocumentId && !deletedRemotePageIdsRef.current.has(page.id))
+            .map((page) => previousByDocumentId.get(page.id) ?? {
+              id: nextPageIdRef.current++,
+              documentId: page.id,
+              fileName: page.name,
+              imageUrl: page.imageUrl || undefined,
+              width: DEFAULT_PAGE_WIDTH,
+              height: DEFAULT_PAGE_HEIGHT,
+            })
+
+          if (current.firstPageDocumentId) {
+            await openCollaborationDocument(current.firstPageDocumentId, false)
+            rootPageDocumentIdRef.current = current.firstPageDocumentId
+            setRootPageDocumentId(current.firstPageDocumentId)
+          } else {
+            rootPageDocumentIdRef.current = ''
+            setRootPageDocumentId('')
+          }
+
+          setAddedPages(nextPages)
+          setPageOrder(mapDocumentOrderToPageIds(
+            current.pageOrder.filter((documentId) => documentId !== message.documentId),
+            current.firstPageDocumentId,
+            nextPages,
+          ))
+          const nextActivePage = activeDocumentId
+            ? nextPages.find((page) => page.documentId === activeDocumentId)
+            : undefined
+          if (nextActivePage) await activatePage(nextActivePage.id)
+        })().catch((error: unknown) => {
+          tools.setNotice(error instanceof Error
+            ? `The workspace could not adopt its remaining pages: ${error.message}`
+            : 'The workspace could not adopt its remaining pages.')
+        })
+        return
+      }
+      const deletedPage = addedPages.find((page) => page.documentId === message.documentId)
+      if (!deletedPage) return
+      if (activePageId === deletedPage.id) {
+        const nextPageId = addedPages.find((page) => page.id !== deletedPage.id)?.id ?? null
+        void activatePage(nextPageId)
+      }
+      setAddedPages((pages) => pages.filter((page) => page.documentId !== message.documentId))
+    }
+
+    socket.on('workspace:page-order', handlePageOrder)
+    socket.on('workspace:page-added', handlePageAdded)
+    socket.on('workspace:page-changed', handlePageChanged)
+    socket.on('workspace:page-deleted', handlePageDeleted)
+    return () => {
+      socket.off('workspace:page-order', handlePageOrder)
+      socket.off('workspace:page-added', handlePageAdded)
+      socket.off('workspace:page-changed', handlePageChanged)
+      socket.off('workspace:page-deleted', handlePageDeleted)
+    }
+  }, [
+    activeWorkspace,
+    addedPages,
+    activePageId,
+    activatePage,
+    collaborationDocumentId,
+    openCollaborationDocument,
+    rootPageDocumentId,
+    refreshWorkspacePage,
+    saveActivePage,
+    setActivePageId,
+    setAddedPages,
+    setPageOrder,
+    tools,
+  ])
+
   useEffect(() => {
     if (activePageId === null) return
     const activePage = addedPages.find((page) => page.id === activePageId)
@@ -374,6 +867,20 @@ export function EditorWorkspace({
     stageScrollRef.current = element
     setStageElement(element)
   }, [setStageElement])
+  // useEffect(() => {
+  //   const surface = canvasSurfaceRef.current
+  //   if (!surface) return
+
+  //   const updateCanvasSurfaceSize = () => {
+  //     const bounds = surface.getBoundingClientRect()
+  //     setCanvasSurfaceSize({ width: bounds.width, height: bounds.height })
+  //   }
+  //   const observer = new ResizeObserver(updateCanvasSurfaceSize)
+  //   updateCanvasSurfaceSize()
+  //   observer.observe(surface)
+  //   return () => observer.disconnect()
+  // }, [canvas.dimensions.height, canvas.dimensions.width, canvas.fitScale, canvas.zoom]) 
+
   const [imagePreviewUrl, setImagePreviewUrl] = useState("");
   useEffect(() => {
     if (!canvas.hasImage || !fabricCanvas || tools.active !== "music") return;
@@ -389,12 +896,27 @@ export function EditorWorkspace({
   const selectedThreeDObject = canvas.selected instanceof FabricImage && isThreeDRotatable(canvas.selected)
     ? canvas.selected
     : null
+  const selectedObjectIsText = Boolean(canvas.selected && text.selected === canvas.selected)
+  const selectedObjectIsChart = Boolean(
+    canvas.selected?.get('chartType') || canvas.selected?.get('chartConfigJson'),
+  )
+  const selectedObjectCanEditShape = Boolean(
+    canvas.selected &&
+    !canvas.selectedIsImage &&
+    !selectedObjectIsText &&
+    !selectedObjectIsChart,
+  )
   const selectedThreeDBounds = selectedThreeDObject?.getBoundingRect()
   const selectedBounds = canvas.selected?.getBoundingRect()
-  const toolbarBelow = toolbarPlacement?.selected === canvas.selected && toolbarPlacement.below
+  const selectedTextAnchorBounds = text.selected && canvas.selected === text.selected
+    ? (() => {
+        const baseImage = fabricCanvas?.getObjects().find((object) => object.get(BASE_IMAGE_PROPERTY) === true)
+        return baseImage?.getBoundingRect() ?? selectedBounds
+      })()
+    : selectedBounds
   const currentRotationSide = rotationHandlePlacement?.selected === canvas.selected
     ? rotationHandlePlacement.side
-    : toolbarBelow ? 'top' : 'bottom'
+    : 'bottom'
   const selectedRotationHandle = canvas.selected ? (() => {
     const selected = canvas.selected!
     const center = selected.getCenterPoint()
@@ -418,6 +940,214 @@ export function EditorWorkspace({
   const toolbarScale = Math.max(0.001, canvas.fitScale * canvas.zoom)
   const [selectionTransformVersion, setSelectionTransformVersion] = useState(0)
   const resizeRenderFrameRef = useRef<number | null>(null)
+
+  useLayoutEffect(() => {
+    const toolbar = selectedTextFormatToolbarRef.current
+    const stage = stageScrollRef.current
+    const surface = canvasSurfaceRef.current
+    if (!selectedObjectIsText || !selectedBounds || !toolbar || !stage || !surface) return
+
+    const positionToolbar = () => {
+      const stageBounds = stage.getBoundingClientRect()
+      const surfaceBounds = surface.getBoundingClientRect()
+      if (!surfaceBounds.width || !surfaceBounds.height || !canvas.dimensions.width || !canvas.dimensions.height) return
+
+      const scaleX = surfaceBounds.width / canvas.dimensions.width
+      const scaleY = surfaceBounds.height / canvas.dimensions.height
+      const visibleLeft = Math.max(stageBounds.left, 0) + 8
+      const visibleRight = Math.min(stageBounds.right, window.innerWidth) - 8
+      const visibleWidth = Math.max(0, visibleRight - visibleLeft)
+      if (!visibleWidth) return
+
+      toolbar.style.maxWidth = `${visibleWidth * toolbarScale}px`
+      const toolbarBounds = toolbar.getBoundingClientRect()
+      if (!toolbarBounds.width || !toolbarBounds.height) return
+
+      const centerX = Math.max(
+        visibleLeft + toolbarBounds.width / 2,
+        Math.min(surfaceBounds.left + surfaceBounds.width / 2, visibleRight - toolbarBounds.width / 2),
+      )
+      const targetTop = Math.max(stageBounds.top + 8, surfaceBounds.top - toolbarBounds.height - 8)
+      toolbar.style.left = `${(centerX - surfaceBounds.left) / scaleX}px`
+      toolbar.style.top = '0px'
+      toolbar.style.transform = `translate(-50%, 0) scale(${1 / toolbarScale})`
+
+      const actualBounds = toolbar.getBoundingClientRect()
+      toolbar.style.left = `${(centerX + (centerX - (actualBounds.left + actualBounds.width / 2)) - surfaceBounds.left) / scaleX}px`
+      toolbar.style.top = `${(targetTop - actualBounds.top) / scaleY}px`
+    }
+
+    positionToolbar()
+    const stageResizeObserver = new ResizeObserver(positionToolbar)
+    stageResizeObserver.observe(stage)
+    stageResizeObserver.observe(surface)
+    stage.addEventListener('scroll', positionToolbar, { passive: true })
+    window.addEventListener('resize', positionToolbar)
+    return () => {
+      stageResizeObserver.disconnect()
+      stage.removeEventListener('scroll', positionToolbar)
+      window.removeEventListener('resize', positionToolbar)
+    }
+  }, [
+    canvas.dimensions.height,
+    canvas.dimensions.width,
+    canvas.selected,
+    selectedObjectIsText,
+    selectedBounds,
+    selectionTransformVersion,
+    toolbarScale,
+  ])
+
+  useLayoutEffect(() => {
+    const selected = canvas.selected
+    const stage = stageScrollRef.current
+    const surface = canvasSurfaceRef.current
+    const toolbar = floatingToolbarRef.current
+    if (!selected || !selectedBounds || !stage || !surface || !toolbar) return
+
+    const positionToolbar = () => {
+      const stageBounds = stage.getBoundingClientRect()
+      const surfaceBounds = surface.getBoundingClientRect()
+      if (!surfaceBounds.width || !surfaceBounds.height) return
+
+      const scaleX = surfaceBounds.width / canvas.dimensions.width
+      const scaleY = surfaceBounds.height / canvas.dimensions.height
+      const margin = 8
+      const toolbarGap = 10
+      const visibleLeft = Math.max(stageBounds.left, 0) + margin
+      const visibleRight = Math.min(stageBounds.right, window.innerWidth) - margin
+      const visibleTop = Math.max(stageBounds.top, 0)
+      const visibleWidth = Math.max(0, visibleRight - visibleLeft)
+      const preferredWidth = canvas.selectedIsImage ? 640 : 520
+      toolbar.style.width = `${Math.min(preferredWidth, visibleWidth)}px`
+      toolbar.style.maxWidth = `${visibleWidth * toolbarScale}px`
+
+      const toolbarBounds = toolbar.getBoundingClientRect()
+      if (!toolbarBounds.width || !toolbarBounds.height) return
+
+      const shapeContextToolbar = !canvas.selectedIsImage && selectedObjectCanEditShape
+      const actionToolbar = canvas.selectedIsImage || shapeContextToolbar
+        ? selectedImageActionToolbarRef.current
+        : null
+      actionToolbar?.style.setProperty('max-width', `${visibleWidth}px`)
+      const actionToolbarBounds = actionToolbar?.getBoundingClientRect()
+      const toolbarCenterX = visibleLeft + visibleWidth / 2
+      const actionToolbarCenterX = surfaceBounds.left + (selectedBounds.left + selectedBounds.width / 2) * scaleX
+      const left = Math.max(
+        visibleLeft,
+        Math.min(toolbarCenterX - toolbarBounds.width / 2, visibleRight - toolbarBounds.width),
+      )
+      const selectedTop = surfaceBounds.top + selectedBounds.top * scaleY
+      const actionHeight = actionToolbarBounds?.height ?? 0
+      const imageGap = actionHeight > 0 ? toolbarGap : 0
+      const shapeToolbarTop = selectedTop - actionHeight - 8 - toolbarGap - toolbarBounds.height
+      const selectedStackTop = Math.max(
+        visibleTop,
+        shapeContextToolbar
+          ? shapeToolbarTop
+          : selectedTop - imageGap - actionHeight - toolbarGap - toolbarBounds.height,
+      )
+      const mainTop = visibleTop
+      const actionLeft = Math.max(
+        visibleLeft,
+        Math.min(
+          actionToolbarCenterX - (actionToolbarBounds?.width ?? 0) / 2,
+          visibleRight - (actionToolbarBounds?.width ?? 0),
+        ),
+      )
+
+      toolbar.style.left = `${(left + toolbarBounds.width / 2 - surfaceBounds.left) / scaleX}px`
+      toolbar.style.top = `${(mainTop + toolbarBounds.height - surfaceBounds.top) / scaleY}px`
+      if (actionToolbar && actionToolbarBounds?.width && actionToolbarBounds.height) {
+        const actionTop = shapeContextToolbar
+          ? selectedTop - actionToolbarBounds.height - 8
+          : selectedStackTop + toolbarBounds.height + toolbarGap + 14
+        actionToolbar.style.left = `${(actionLeft + actionToolbarBounds.width / 2 - surfaceBounds.left) / scaleX}px`
+        actionToolbar.style.top = `${(actionTop + actionToolbarBounds.height - surfaceBounds.top) / scaleY}px`
+      }
+    }
+
+    positionToolbar()
+    const stageResizeObserver = new ResizeObserver(positionToolbar)
+    stageResizeObserver.observe(stage)
+    stage.addEventListener('scroll', positionToolbar, { passive: true })
+    window.addEventListener('resize', positionToolbar)
+    return () => {
+      stageResizeObserver.disconnect()
+      stage.removeEventListener('scroll', positionToolbar)
+      window.removeEventListener('resize', positionToolbar)
+    }
+  }, [
+    canvas.dimensions.height,
+    canvas.dimensions.width,
+    canvas.selected,
+    canvas.fitScale,
+    canvas.zoom,
+    canvas.selectedIsImage,
+    selectedObjectCanEditShape,
+    fabricCanvas,
+    selectionTransformVersion,
+    toolbarScale,
+    selectedBounds,
+  ])
+
+  useLayoutEffect(() => {
+    const toolbar = selectedTextActionToolbarRef.current
+    const stage = stageScrollRef.current
+    const surface = canvasSurfaceRef.current
+    if (!selectedObjectIsText || !selectedBounds || !toolbar || !stage || !surface) return
+
+    const positionToolbar = () => {
+      const stageBounds = stage.getBoundingClientRect()
+      const surfaceBounds = surface.getBoundingClientRect()
+      if (!surfaceBounds.height || !canvas.dimensions.height) return
+
+      const scaleX = surfaceBounds.width / canvas.dimensions.width
+      const scaleY = surfaceBounds.height / canvas.dimensions.height
+      const selectedTop = surfaceBounds.top + selectedBounds.top * scaleY
+      const toolbarHeight = toolbar.getBoundingClientRect().height
+      if (!toolbarHeight) return
+
+      const visibleLeft = Math.max(stageBounds.left, 0) + 8
+      const visibleRight = Math.min(stageBounds.right, window.innerWidth) - 8
+      const visibleWidth = Math.max(0, visibleRight - visibleLeft)
+      if (!visibleWidth) return
+
+      toolbar.style.maxWidth = `${visibleWidth * toolbarScale}px`
+      const toolbarBounds = toolbar.getBoundingClientRect()
+      const centerX = Math.max(
+        visibleLeft + toolbarBounds.width / 2,
+        Math.min(
+          surfaceBounds.left + (selectedBounds.left + selectedBounds.width / 2) * scaleX,
+          visibleRight - toolbarBounds.width / 2,
+        ),
+      )
+      const targetTop = Math.max(stageBounds.top + 8, selectedTop - toolbarHeight - 8)
+      toolbar.style.left = `${(centerX - surfaceBounds.left) / scaleX}px`
+      toolbar.style.top = '0px'
+      toolbar.style.transform = `translate(-50%, -100%) scale(${1 / toolbarScale})`
+
+      const actualBounds = toolbar.getBoundingClientRect()
+      toolbar.style.left = `${(centerX + (centerX - (actualBounds.left + actualBounds.width / 2)) - surfaceBounds.left) / scaleX}px`
+      toolbar.style.top = `${(targetTop - actualBounds.top) / scaleY}px`
+    }
+
+    positionToolbar()
+    stage.addEventListener('scroll', positionToolbar, { passive: true })
+    window.addEventListener('resize', positionToolbar)
+    return () => {
+      stage.removeEventListener('scroll', positionToolbar)
+      window.removeEventListener('resize', positionToolbar)
+    }
+  }, [
+    canvas.dimensions.height,
+    canvas.dimensions.width,
+    canvas.selected,
+    selectedBounds,
+    selectedObjectIsText,
+    selectionTransformVersion,
+    toolbarScale,
+  ])
 
   useEffect(() => {
     if (!fabricCanvas) return
@@ -469,37 +1199,64 @@ export function EditorWorkspace({
         }
         const scaleX = surfaceBounds.width / canvas.dimensions.width
         const scaleY = surfaceBounds.height / canvas.dimensions.height
-        const toolbarBounds = floatingToolbarRef.current?.getBoundingClientRect()
-        const toolbarSide: RotationHandleSide = toolbarBelow ? 'bottom' : 'top'
+        const toolbarBounds = [
+          floatingToolbarRef.current,
+          selectedTextActionToolbarRef.current,
+          surface.querySelector<HTMLElement>('.selected-text-tools')?.parentElement ?? null,
+        ]
+          .filter((toolbar): toolbar is HTMLElement => toolbar !== null)
+          .map((toolbar) => toolbar.getBoundingClientRect())
         const preferredSide = rotationHandlePlacement?.selected === selected
           ? rotationHandlePlacement.side
-          : toolbarBelow ? 'top' : 'bottom'
+          : 'bottom'
+        const isTextSelection = text.selected === selected
         const orderedSides: RotationHandleSide[] = [
           preferredSide,
           ...(['top', 'right', 'bottom', 'left'] as const).filter((side) => side !== preferredSide),
         ]
-        let bestSide = preferredSide
-        let bestScore = Number.NEGATIVE_INFINITY
-
-        for (const side of orderedSides) {
+        const visibleLeft = Math.max(0, stageBounds.left)
+        const visibleRight = Math.min(window.innerWidth, stageBounds.right)
+        const visibleTop = Math.max(0, stageBounds.top)
+        const visibleBottom = Math.min(window.innerHeight, stageBounds.bottom)
+        const scoreSide = (side: RotationHandleSide) => {
           const point = points[side]
           const clientX = surfaceBounds.left + point.x * scaleX
           const clientY = surfaceBounds.top + point.y * scaleY
           const visibleSpace = Math.min(
-            clientX - stageBounds.left - 12,
-            stageBounds.right - clientX - 12,
-            clientY - stageBounds.top - 12,
-            stageBounds.bottom - clientY - 12,
+            clientX - visibleLeft - 12,
+            visibleRight - clientX - 12,
+            clientY - visibleTop - 12,
+            visibleBottom - clientY - 12,
           )
-          const overlapsToolbar = toolbarBounds !== undefined &&
-            clientX + 12 > toolbarBounds.left - 6 &&
-            clientX - 12 < toolbarBounds.right + 6 &&
-            clientY + 12 > toolbarBounds.top - 6 &&
-            clientY - 12 < toolbarBounds.bottom + 6
-          const score = visibleSpace - (side === toolbarSide ? 10000 : 0) - (overlapsToolbar ? 10000 : 0)
+          const overlapsToolbar = toolbarBounds.some((bounds) =>
+            clientX + 12 > bounds.left - 6 &&
+            clientX - 12 < bounds.right + 6 &&
+            clientY + 12 > bounds.top - 6 &&
+            clientY - 12 < bounds.bottom + 6,
+          )
+          return visibleSpace - (overlapsToolbar ? 10000 : 0)
+        }
+        const preferredSides = isTextSelection
+          ? (['left', 'right'] as const)
+          : orderedSides
+        let bestSide = preferredSide
+        let bestScore = Number.NEGATIVE_INFINITY
+
+        for (const side of preferredSides) {
+          const score = scoreSide(side)
           if (score > bestScore) {
             bestScore = score
             bestSide = side
+          }
+        }
+
+        if (isTextSelection && bestScore < 0) {
+          for (const side of ['top', 'bottom'] as const) {
+            const score = scoreSide(side)
+            if (score > bestScore) {
+              bestScore = score
+              bestSide = side
+            }
           }
         }
 
@@ -519,7 +1276,7 @@ export function EditorWorkspace({
       stage.removeEventListener('scroll', updatePlacement)
       window.removeEventListener('resize', updatePlacement)
     }
-  }, [canvas.dimensions.height, canvas.dimensions.width, canvas.fitScale, canvas.selected, canvas.zoom, rotationHandlePlacement, selectionTransformVersion, toolbarBelow])
+  }, [canvas.dimensions.height, canvas.dimensions.width, canvas.fitScale, canvas.selected, canvas.zoom, rotationHandlePlacement, selectionTransformVersion])
   const beginSelectionRotation = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const selected = canvas.selected
     if (event.button !== 0 || !event.isPrimary || !selected || !fabricCanvas || selected.get('layerLocked') === true) return
@@ -686,14 +1443,14 @@ export function EditorWorkspace({
     if (signX !== 0) {
       const oldEdge = signX * (width * drag.scaleX) / 2
       const newEdge = signX * (width * scaleX) / 2
-      centerX += ((newEdge - oldEdge) / 2) * cosine
-      centerY += ((newEdge - oldEdge) / 2) * sine
+      centerX += (newEdge - oldEdge) * cosine
+      centerY += (newEdge - oldEdge) * sine
     }
     if (signY !== 0) {
       const oldEdge = signY * (height * drag.scaleY) / 2
       const newEdge = signY * (height * scaleY) / 2
-      centerX += ((newEdge - oldEdge) / 2) * -sine
-      centerY += ((newEdge - oldEdge) / 2) * cosine
+      centerX += (newEdge - oldEdge) * -sine
+      centerY += (newEdge - oldEdge) * cosine
     }
 
     drag.selected.set({ scaleX, scaleY })
@@ -727,49 +1484,14 @@ export function EditorWorkspace({
   }
 
   useEffect(() => {
+    queueMicrotask(() => {
     setObjectMenuOpen(false)
     setObjectAlignMenuOpen(false)
     setObjectLayerMenuOpen(false)
     setCommentDialogOpen(false)
     setLinkDialogOpen(false)
+  })
   }, [canvas.selected])
-
-  useEffect(() => {
-    const selected = canvas.selected
-    const stage = stageScrollRef.current
-    const surface = canvasSurfaceRef.current
-    const toolbar = floatingToolbarRef.current
-    if (!fabricCanvas || !selected || !stage || !surface || !toolbar) return
-
-    const updateToolbarSide = () => {
-      const bounds = selected.getBoundingRect()
-      const stageBounds = stage.getBoundingClientRect()
-      const surfaceBounds = surface.getBoundingClientRect()
-      const toolbarBounds = toolbar.getBoundingClientRect()
-      const scaleY = surfaceBounds.height / canvas.dimensions.height
-      if (!scaleY || !toolbarBounds.height) return
-
-      const objectTop = surfaceBounds.top + bounds.top * scaleY
-      const objectBottom = surfaceBounds.top + (bounds.top + bounds.height) * scaleY
-      const gap = 8
-      const margin = 8
-      const aboveFits = objectTop - toolbarBounds.height - gap >= stageBounds.top + margin
-      const belowFits = objectBottom + gap + toolbarBounds.height <= stageBounds.bottom - margin
-      const currentBelow = toolbarPlacement?.selected === selected && toolbarPlacement.below
-      const below = aboveFits && belowFits
-        ? currentBelow
-        : belowFits ? true : aboveFits ? false : stageBounds.bottom - objectBottom > objectTop - stageBounds.top
-
-      setToolbarPlacement((current) =>
-        current?.selected === selected && current.below === below
-          ? current
-          : { selected, below },
-      )
-    }
-
-    fabricCanvas.on('object:moving', updateToolbarSide)
-    return () => fabricCanvas.off('object:moving', updateToolbarSide)
-  }, [canvas.dimensions.height, canvas.selected, canvasSurfaceRef, fabricCanvas, toolbarPlacement])
 
   useEffect(() => {
     if (!objectMenuOpen) return
@@ -1224,11 +1946,18 @@ export function EditorWorkspace({
       event.preventDefault()
       return
     }
-    const imageUrl = isActivePage
-      ? fabricCanvas.toDataURL({ format: 'png', multiplier: 1 })
-      : pageId === null
-        ? getPersistedPageState().pageOneImageSource
-        : page?.imageUrl
+    const savedState = pageId === null ? getPersistedPageState() : undefined
+    const preview = pageId === null ? savedState?.pageOnePreview || pageOnePreview : page?.preview || ''
+    const imageSource = pageId === null
+      ? savedState?.pageOneImageSource || ''
+      : page?.imageSource || page?.imageUrl || ''
+    const imageUrl = resolvePageDragSource(
+      pageId,
+      activePageId,
+      isActivePage ? fabricCanvas.toDataURL({ format: 'png', multiplier: 1 }) : '',
+      preview,
+      imageSource,
+    )
     if (!imageUrl) {
       event.preventDefault()
       return
@@ -1285,7 +2014,64 @@ export function EditorWorkspace({
       width: canvas.dimensions.width,
       height: canvas.dimensions.height,
     }])
+    void ensurePageDocument(pageId, `Page ${pageId}`)
   }
+
+  const createBlankPage = useCallback(async (width: number, height: number, name: string) => {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return false
+    saveActivePage()
+    const sourceSnapshot = getPageSnapshot(activePageId)
+    if (!sourceSnapshot) return false
+
+    const blankSnapshot = JSON.parse(sourceSnapshot) as {
+      width: number
+      height: number
+      scene: Record<string, unknown> & { objects?: unknown[] }
+      editor?: Record<string, unknown>
+    }
+    blankSnapshot.width = width
+    blankSnapshot.height = height
+    blankSnapshot.scene.objects = []
+    delete blankSnapshot.scene.backgroundImage
+    delete blankSnapshot.scene.backgroundColor
+    blankSnapshot.scene.background = '#ffffff'
+    blankSnapshot.editor = {
+      filterId: 'original',
+      filterIntensity: 100,
+      backgroundRemoved: false,
+      backgroundColor: '#ffffff',
+    }
+
+    const pageId = nextPageIdRef.current
+    nextPageIdRef.current += 1
+    const snapshot = JSON.stringify(blankSnapshot)
+    pendingPageScrollRef.current = pageId
+    pendingPageSelectRef.current = pageId
+    setAddedPages((pages) => [...pages, {
+      id: pageId,
+      fileName: name,
+      width,
+      height,
+      snapshot,
+    }])
+
+    if (collaboration.enabled) {
+      const pendingDocument = createPageDocument(name, width, height, {
+        scene: structuredClone(blankSnapshot.scene),
+      }).then((document) => {
+        setAddedPages((pages) => attachPageDocumentId(pages, pageId, document.id))
+        return document.id
+      })
+      pageDocumentPromisesRef.current.set(pageId, pendingDocument)
+      void pendingDocument.catch((error) => {
+        pageDocumentPromisesRef.current.delete(pageId)
+        tools.setNotice(error instanceof Error
+          ? `Blank page is local, but cloud page creation failed: ${error.message}`
+          : 'Blank page is local, but cloud page creation failed.')
+      })
+    }
+    return true
+  }, [activePageId, collaboration.enabled, createPageDocument, getPageSnapshot, saveActivePage, setAddedPages, tools])
 
   const duplicatePage = (sourcePageId: number |null=activePageId) => {
     if (activePageId === sourcePageId ) saveActivePage()
@@ -1322,10 +2108,61 @@ export function EditorWorkspace({
       }
       return [...pages.slice(0, insertIndex), duplicate, ...pages.slice(insertIndex)]
     })
-    const nextPageId = pageOrder[pageOrder.indexOf(sourcePageId) + 1] 
-    if (nextPageId !== undefined) {
-      reorderPages(pageId, nextPageId)
+    if (collaboration.enabled && copiedSnapshot) {
+      const createDuplicateDocument = async () => {
+        const snapshot = JSON.parse(copiedSnapshot) as {
+          width?: number
+          height?: number
+          scene?: Record<string, unknown> & { objects?: Array<Record<string, unknown>> }
+        }
+        const scene = structuredClone(snapshot.scene)
+        if (!scene) throw new Error('The copied page scene is unavailable.')
+        scene.objects?.forEach((object) => {
+          if (typeof object.src === 'string') {
+            object.src = resolveImageSourceToken(object.src) ?? object.src
+          }
+        })
+        const baseImage = scene.objects?.find(
+          (object) => object[BASE_IMAGE_PROPERTY] === true,
+        )
+        let file: File | undefined
+        if (baseImage && typeof baseImage.src === 'string') {
+          const source = resolveImageSourceToken(baseImage.src) ?? baseImage.src
+          const response = await fetch(source)
+          if (!response.ok) throw new Error('The copied page image could not be loaded.')
+          const blob = await response.blob()
+          file = new File(
+            [blob],
+            sourcePage?.fileName ?? `Page ${pageId} image`,
+            { type: blob.type || 'image/png' },
+          )
+        }
+        return createPageDocument(
+          `Page ${pageId}`,
+          snapshot.width ?? DEFAULT_PAGE_WIDTH,
+          snapshot.height ?? DEFAULT_PAGE_HEIGHT,
+          {
+            scene,
+            file,
+            originalImageObjectId: file ? crypto.randomUUID() : undefined,
+          },
+        )
+      }
+      const pendingDocument = createDuplicateDocument().then((document) => {
+        setAddedPages((pages) => attachPageDocumentId(pages, pageId, document.id))
+        return document.id
+      })
+      pageDocumentPromisesRef.current.set(pageId, pendingDocument)
+      void pendingDocument.catch((error) => {
+        pageDocumentPromisesRef.current.delete(pageId)
+        tools.setNotice(error instanceof Error
+          ? `Duplicate is local, but cloud page creation failed: ${error.message}`
+          : 'Duplicate is local, but cloud page creation failed.')
+      })
+    } else {
+      void ensurePageDocument(pageId, `Page ${pageId}`)
     }
+    movePageAfterSource(pageId, sourcePageId)
   }
 
   const uploadPageImage = (pageId: number, file?: File) => {
@@ -1365,7 +2202,8 @@ export function EditorWorkspace({
         void (async () => {
           try {
             await activatePage(pageId)
-            await tools.uploadFile(file, undefined, { replaceExisting: true })
+            const pageDocumentId = await ensurePageDocument(pageId, `Page ${pageId}`)
+            await tools.uploadFile(file, undefined, undefined, pageDocumentId)
             await new Promise<void>((resolve) => {
               requestAnimationFrame(() => resolve())
             })
@@ -1437,10 +2275,6 @@ export function EditorWorkspace({
     if (!event.dataTransfer.types.includes('application/x-estudio-page-image')) return
     event.preventDefault()
     event.stopPropagation()
-    if (pageHasImage(null)) {
-      tools.setNotice(PAGE_ALREADY_HAS_IMAGE_NOTICE)
-      return
-    }
 
     try {
       const draggedImage = JSON.parse(
@@ -1466,8 +2300,10 @@ export function EditorWorkspace({
         draggedImage.fileName ?? 'Page image',
         { type: imageBlob.type },
       )
-      await activatePage(null)
-      await tools.uploadFile(file)
+      await activatePage(null, async () => {
+        await tools.uploadFile(file)
+        saveActivePage()
+      })
     } catch {
       tools.setNotice('Could not place that image on Page 1.')
     }
@@ -1478,10 +2314,6 @@ export function EditorWorkspace({
     event.stopPropagation()
     setDropTargetPageId(null)
     const targetPage = addedPages.find((page) => page.id === pageId)
-    if (targetPage?.imageUrl || pageHasImage(pageId)) {
-      tools.setNotice(PAGE_ALREADY_HAS_IMAGE_NOTICE)
-      return
-    }
 
     const data = event.dataTransfer.getData('application/x-estudio-page-image')
     if (!data) {
@@ -1508,14 +2340,17 @@ export function EditorWorkspace({
             height: targetPage?.height ?? canvas.dimensions.height,
           }
         : page))
-      await activatePage(pageId)
       const response = await fetch(draggedImage.imageUrl)
       const imageBlob = await response.blob()
-      await tools.uploadFile(new File(
-        [imageBlob],
-        draggedImage.fileName ?? 'Dropped image',
-        { type: imageBlob.type || 'image/png' },
-      ))
+      await activatePage(pageId, async () => {
+        const pageDocumentId = await ensurePageDocument(pageId, `Page ${pageId}`)
+        await tools.uploadFile(new File(
+          [imageBlob],
+          draggedImage.fileName ?? 'Dropped image',
+          { type: imageBlob.type || 'image/png' },
+        ), undefined, undefined, pageDocumentId ?? targetPage?.documentId)
+        saveActivePage()
+      })
     } catch {
       tools.setNotice('Could not place that image on this page.')
     }
@@ -1541,71 +2376,122 @@ export function EditorWorkspace({
  
 
   const handleWorkspaceDrop = (event: DragEvent<HTMLDivElement>) => {
-    const target = event.target
-    const isPageImage = event.dataTransfer.types.includes('application/x-estudio-page-image')
-    const isFile = event.dataTransfer.types.includes('Files')
-    if (
-      editorMode.active === 'image' &&
-      canvas.hasImage &&
-      (isPageImage || isFile) &&
-      target instanceof Element &&
-      target.closest('.stage-page-main')
-    ) {
-      event.preventDefault()
-      event.stopPropagation()
-      tools.setDraggingFile(false)
-      tools.setNotice(PAGE_ALREADY_HAS_IMAGE_NOTICE)
-      return
-    }
-
     handleDrop(event)
   }
 
-  const deleteWorkspaceDocument = useCallback(async () => {
-    const documentId = collaboration.documentId
-    if (!documentId) return
-
-    try {
-      await collaboration.prepareForImageUpload()
-      await collaboration.deleteDocument(documentId, collaboration.storageOnlyActive)
-    } catch (error) {
-      tools.setNotice(error instanceof Error ? error.message : 'The workspace could not be deleted.')
-    }
-  }, [collaboration, tools])
-
   const deletePage = useCallback((pageId: number) => {
     const page = addedPages.find((item) => item.id === pageId)
-    if (page?.imageUrl) {
-      const usedByAnotherPage = addedPages.some(
-        (item) => item.id !== pageId && item.imageUrl === page.imageUrl,
+    if (!page) return
+    const pendingDocument = pageDocumentPromisesRef.current.get(pageId)
+    const pageSources = [page.imageUrl, page.imageSource]
+      .filter((source): source is string => Boolean(source))
+    if (page.documentId) {
+      deletedRemotePageIdsRef.current.add(page.documentId)
+      pageRefreshVersionsRef.current.set(
+        page.documentId,
+        (pageRefreshVersionsRef.current.get(page.documentId) ?? 0) + 1,
       )
-      if (!usedByAnotherPage) {
-        URL.revokeObjectURL(page.imageUrl)
-        pageObjectUrlsRef.current.delete(page.imageUrl)
-      }
     }
+    const nextPageId = addedPages.find((item) => item.id !== pageId)?.id ?? null
+    const activation = activePageId === pageId ? activatePage(nextPageId) : Promise.resolve()
+
+    setAddedPages((pages) => pages.filter((item) => item.id !== pageId))
     pageUploadInputsRef.current.delete(pageId)
     thumbnailElementsRef.current.delete(pageId)
     pageUploadVersionsRef.current.delete(pageId)
-    if (activePageId === pageId) {
-      const nextPageId = addedPages.find((item) => item.id !== pageId)?.id ?? null
-      void activatePage(nextPageId)
-    }
+    lastWorkspaceOrderRef.current = ''
     if (addedPages.length === 1) {
       stageScrollRef.current?.style.removeProperty('--page-scroll-tail')
     }
-    setAddedPages((pages) => pages.filter((item) => item.id !== pageId))
-  }, [activePageId, addedPages, activatePage, deleteWorkspaceDocument, setAddedPages])
 
-  const handleDeleteFirstPage = async () => {
-    setAddedPages([])
-    pageUploadInputsRef.current.clear()
-    thumbnailElementsRef.current.clear()
-    pageObjectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
-    pageObjectUrlsRef.current.clear()
+    return (async () => {
+      try {
+        await activation
+        const documentId = await resolvePageDocumentId(page.documentId, pendingDocument)
+        pageDocumentPromisesRef.current.delete(pageId)
+        if (documentId && documentId !== page.documentId) {
+          deletedRemotePageIdsRef.current.add(documentId)
+          pageRefreshVersionsRef.current.set(
+            documentId,
+            (pageRefreshVersionsRef.current.get(documentId) ?? 0) + 1,
+          )
+        }
+        if (documentId || pageSources.length) {
+          const result = await deletePageDocument(documentId, pageSources)
+          if (result.storageCleanupError) {
+            tools.setNotice(`Page deleted, but some stored assets could not be removed: ${result.storageCleanupError}`)
+          }
+        }
+      } catch (error) {
+        if (page.documentId) {
+          deletedRemotePageIdsRef.current.delete(page.documentId)
+          unmarkPageDocumentDeleted(page.documentId)
+        }
+        const resolvedDocumentId = await pendingDocument?.catch(() => undefined)
+        if (resolvedDocumentId) {
+          deletedRemotePageIdsRef.current.delete(resolvedDocumentId)
+          unmarkPageDocumentDeleted(resolvedDocumentId)
+        }
+        setAddedPages((pages) => pages.some((item) => item.id === pageId)
+          ? pages
+          : [...pages, page])
+        tools.setNotice(error instanceof Error
+          ? `Page could not be deleted from cloud storage: ${error.message}`
+          : 'Page could not be deleted from cloud storage.')
+      } finally {
+        if (page.imageUrl) {
+          const usedByAnotherPage = addedPages.some(
+            (item) => item.id !== pageId && item.imageUrl === page.imageUrl,
+          )
+          if (!usedByAnotherPage) {
+            URL.revokeObjectURL(page.imageUrl)
+            pageObjectUrlsRef.current.delete(page.imageUrl)
+          }
+        }
+      }
+    })()
+  }, [activePageId, addedPages, activatePage, deletePageDocument, setAddedPages, tools])
+  const removeFirstPage = async () => {
     await activatePage(null)
     tools.deleteImage()
-    await deleteWorkspaceDocument()
+    return true
+  }
+
+  const handleDeleteFirstPage = async () => {
+    const firstPageDocumentId = rootPageDocumentIdRef.current
+    const firstPageImageSource = getPersistedPageState().pageOneImageSource
+    const firstPageSources = firstPageImageSource ? [firstPageImageSource] : []
+    if (await removeFirstPage()) {
+      if (firstPageDocumentId) {
+        try {
+          const result = await deletePageDocument(firstPageDocumentId, firstPageSources)
+          if (result.deleted) markPageDocumentDeleted(firstPageDocumentId)
+          if (result.storageCleanupError) {
+            tools.setNotice(`Page deleted, but some stored assets could not be removed: ${result.storageCleanupError}`)
+          }
+        } catch (error) {
+          tools.setNotice(error instanceof Error
+            ? `Page could not be deleted from cloud storage: ${error.message}`
+            : 'Page could not be deleted from cloud storage.')
+        }
+      }
+      return
+    }
+    await activatePage(null)
+    tools.deleteImage()
+    if (firstPageDocumentId) {
+      try {
+        const result = await deletePageDocument(firstPageDocumentId, firstPageSources)
+        if (result.deleted) markPageDocumentDeleted(firstPageDocumentId)
+        if (result.storageCleanupError) {
+          tools.setNotice(`Page deleted, but some stored assets could not be removed: ${result.storageCleanupError}`)
+        }
+      } catch (error) {
+        tools.setNotice(error instanceof Error
+          ? `Page could not be deleted from cloud storage: ${error.message}`
+          : 'Page could not be deleted from cloud storage.')
+      }
+    }
   }
 
   const replaceActivePageImage = () => {
@@ -1617,11 +2503,14 @@ export function EditorWorkspace({
   }
 
   const deleteActivePage = () => {
-    if (activePageId === null) void handleDeleteFirstPage()
-    else deletePage(activePageId)
+    if (activePageId === null) {
+      void handleDeleteFirstPage()
+      return
+    }
+    void deletePage(activePageId)
   }
 
-  const canDeleteActivePage = true
+  const canDeleteActivePage = activePageId === null || addedPages.length > 0
  
   const orderedPageIds = [
     ...pageOrder.filter((pageId) => pageId === null || addedPages.some((page) => page.id === pageId)),
@@ -1629,75 +2518,76 @@ export function EditorWorkspace({
   ]
   if (!orderedPageIds.includes(null)) orderedPageIds.unshift(null)
 
-  useLayoutEffect(() => {
-    const toolbar = floatingToolbarRef.current
-    const stage = stageScrollRef.current
-    const surface = canvasSurfaceRef.current
-    if (!toolbar || !stage || !surface || !canvas.selected || !selectedBounds) return
-
-    const positionToolbar = () => {
-      const stageBounds = stage.getBoundingClientRect()
-      const surfaceBounds = surface.getBoundingClientRect()
-      const toolbarBounds = toolbar.getBoundingClientRect()
-      if (!surfaceBounds.width || !surfaceBounds.height || !toolbarBounds.width || !toolbarBounds.height) return
-
-      const scaleX = surfaceBounds.width / canvas.dimensions.width
-      const scaleY = surfaceBounds.height / canvas.dimensions.height
-      const objectTop = surfaceBounds.top + selectedBounds.top * scaleY
-      const objectBottom = surfaceBounds.top + (selectedBounds.top + selectedBounds.height) * scaleY
-      const gap = 8
-      const margin = 8
-      const aboveTop = objectTop - toolbarBounds.height - gap
-      const belowTop = objectBottom + gap
-      const aboveFits = aboveTop >= stageBounds.top + margin
-      const belowFits = belowTop + toolbarBounds.height <= stageBounds.bottom - margin
-      const below = aboveFits && belowFits
-        ? toolbarBelow
-        : belowFits ? true : aboveFits ? false : stageBounds.bottom - objectBottom > objectTop - stageBounds.top
-      const minLeft = stageBounds.left + margin
-      const maxLeft = stageBounds.right - margin - toolbarBounds.width
-      const centerX = surfaceBounds.left + (selectedBounds.left + selectedBounds.width / 2) * scaleX
-      const left = maxLeft < minLeft
-        ? stageBounds.left + (stageBounds.width - toolbarBounds.width) / 2
-        : Math.max(minLeft, Math.min(centerX - toolbarBounds.width / 2, maxLeft))
-      const minTop = stageBounds.top + margin
-      const maxTop = stageBounds.bottom - margin - toolbarBounds.height
-      const desiredTop = below ? belowTop : aboveTop
-      const top = maxTop < minTop
-        ? stageBounds.top + (stageBounds.height - toolbarBounds.height) / 2
-        : Math.max(minTop, Math.min(desiredTop, maxTop))
-
-      toolbar.style.left = `${(left + toolbarBounds.width / 2 - surfaceBounds.left) / scaleX}px`
-      toolbar.style.top = `${(top - surfaceBounds.top) / scaleY}px`
-      toolbar.style.transform = `translate(-50%, 0) scale(${1 / toolbarScale})`
-      toolbar.classList.toggle('toolbar-below', below)
-    }
-
-    positionToolbar()
-    stage.addEventListener('scroll', positionToolbar, { passive: true })
-    window.addEventListener('resize', positionToolbar)
-    return () => {
-      stage.removeEventListener('scroll', positionToolbar)
-      window.removeEventListener('resize', positionToolbar)
-    }
-  }, [canvas.dimensions.height, canvas.dimensions.width, canvas.selected, canvasSurfaceRef, selectedBounds, toolbarBelow, toolbarScale])
- 
   useEffect(() => {
     registerPageActions({
       replace: (pageId) => pageUploadInputsRef.current.get(pageId)?.click(),
       delete: deletePage,
+      select: activatePage,
+      createBlank: createBlankPage,
     })
     return () => registerPageActions(null)
-  }, [deletePage, registerPageActions])
+  }, [activatePage, createBlankPage, deletePage, registerPageActions])
   
-  const toolbarPosition = selectedBounds ? (() => {
-    const toolbarLeft = selectedBounds.left + selectedBounds.width / 2
-    const rawToolbarTop = toolbarBelow
-      ? selectedBounds.top + selectedBounds.height + 16 / toolbarScale
-      : selectedBounds.top - 6 / toolbarScale;
-    const toolbarTop = rawToolbarTop;
-    return { left: toolbarLeft, top: toolbarTop };
-  })() : null;
+  const activateSelectedObjectTool = (tool: EditorTool) => {
+    const selectedObject = canvas.selected
+    activateToolPanel(tool)
+    if (!selectedObject || !fabricCanvas?.getObjects().includes(selectedObject)) return
+    fabricCanvas.setActiveObject(selectedObject)
+    fabricCanvas.requestRenderAll()
+  }
+  const replaceSelectedShape = (kind: ShapeKind) => {
+    const selected = canvas.selected
+    if (!selected || !fabricCanvas || selected.get('layerLocked') === true) return
+    const objectIndex = fabricCanvas.getObjects().indexOf(selected)
+    if (objectIndex < 0) return
+
+    const currentFill = typeof selected.fill === 'string' ? selected.fill : shapes.fill
+    const replacement = buildShapeObject({
+      kind,
+      fill: currentFill,
+      transparentFill: currentFill === 'rgba(0,0,0,0)',
+      stroke: typeof selected.stroke === 'string' ? selected.stroke : shapes.stroke,
+      strokeWidth: selected.strokeWidth ?? shapes.strokeWidth,
+      opacity: (selected.opacity ?? 1) * 100,
+      name: String(selected.get('name') ?? shapeNames[kind]),
+    }, {
+      left: selected.left ?? 0,
+      top: selected.top ?? 0,
+      width: Math.max(1, selected.getScaledWidth()),
+      height: Math.max(1, selected.getScaledHeight()),
+    })
+    replacement.set({
+      angle: selected.angle ?? 0,
+      flipX: selected.flipX,
+      flipY: selected.flipY,
+      comments: selected.get('comments'),
+      link: selected.get('link'),
+    })
+    replacement.setPositionByOrigin(selected.getCenterPoint(), 'center', 'center')
+    fabricCanvas.remove(selected)
+    fabricCanvas.insertAt(objectIndex, replacement)
+    fabricCanvas.setActiveObject(replacement)
+    fabricCanvas.fire('object:modified', { target: replacement })
+    fabricCanvas.requestRenderAll()
+  }
+  const activateSelectedImageTool = activateSelectedObjectTool
+  const applyImageTint = (color: string) => {
+    const selected = canvas.selected
+    if (!(selected instanceof FabricImage) || !fabricCanvas) return
+
+    setImageTintColor(color)
+    const tintFilter = selected.filters.find((filter) => filter instanceof filters.BlendColor)
+    if (tintFilter instanceof filters.BlendColor) {
+      tintFilter.color = color
+      tintFilter.mode = 'tint'
+      tintFilter.alpha = 0.55
+    } else {
+      selected.filters.push(new filters.BlendColor({ color, mode: 'tint', alpha: 0.55 }))
+    }
+    selected.applyFilters()
+    fabricCanvas.requestRenderAll()
+    fabricCanvas.fire('object:modified', { target: selected })
+  }
 
   return (
     <section
@@ -1740,7 +2630,7 @@ export function EditorWorkspace({
                   <div
                     className="active-page-toolbar"
                     style={{
-                      top: 0,
+                      top: -8,
                       right: 0,
                       transform: `translateY(-100%) scale(${1 / Math.max(0.001, canvas.fitScale * canvas.zoom)})`,
                     }}
@@ -1802,7 +2692,7 @@ export function EditorWorkspace({
                     <polygon
                       points={points}
                       fill="none"
-                      stroke="#2c7660"
+                      stroke="#8b5cf6"
                       strokeWidth={2 / toolbarScale}
                       vectorEffect="non-scaling-stroke"
                     />
@@ -1820,6 +2710,7 @@ export function EditorWorkspace({
                         key={handle.name}
                         cx={handle.x}
                         cy={handle.y}
+                        // eslint-disable-next-line react-hooks/refs
                         onPointerDown={(event) => beginSelectionResize(event, handle.name)}
                         onPointerMove={moveSelectionResize}
                         onPointerUp={endSelectionResize}
@@ -1840,7 +2731,7 @@ export function EditorWorkspace({
                         }}
                         r={6 / toolbarScale}
                         fill="#ffffff"
-                        stroke="#2c7660"
+                        stroke="#8b5cf6"
                         strokeWidth={2 / toolbarScale}
                         vectorEffect="non-scaling-stroke"
                       />
@@ -1848,7 +2739,7 @@ export function EditorWorkspace({
                   </svg>
                 )
               })()}
-              {fabricCanvas && canvas.selected && selectedRotationHandle && !selectedThreeDObject && canvas.selected.get('layerLocked') !== true && (
+              {fabricCanvas && canvas.selected && selectedRotationHandle && !selectedThreeDObject && !canvas.selected.controls.rotate3d && canvas.selected.get('layerLocked') !== true && (
                 <button
                   type="button"
                   className="selection-rotate-handle"
@@ -1885,32 +2776,307 @@ export function EditorWorkspace({
               ><Rotate3D size={28} strokeWidth={2.8} /></button>
               )}
               {fabricCanvas && canvas.selected && selectedBounds && (
+                <>
+                  {(canvas.selectedIsImage || selectedObjectCanEditShape) && (
+                    <div
+                      className={`selection-toolbar-stack${canvas.selectedIsImage ? ' selected-image-toolbar-stack' : ' selected-shape-toolbar-stack'}`}
+                      ref={floatingToolbarRef}
+                      style={{
+                        transform: `translate(-50%, -100%) scale(${1 / toolbarScale})`,
+                      }}
+                      onPointerDown={(event) => event.stopPropagation()}
+                    >
                 <div
-                  className={`floating-object-toolbar${toolbarBelow ? ' toolbar-below' : ''}`}
-                  ref={floatingToolbarRef}
-                  style={{
-                    left: toolbarPosition?.left ?? 0,
-                    top: toolbarPosition?.top ?? 0,
-                    transform: `translate(-50%, ${toolbarBelow ? '0' : '-100%'}) scale(${1 / toolbarScale})`,
-                  }}
+                  className={`selected-image-toolbar${canvas.selectedIsImage ? '' : ' selected-shape-toolbar'}`}
+                  aria-label={canvas.selectedIsImage ? "Selected image editing tools" : "Selected shape editing tools"}
+                >
+                  {canvas.selectedIsImage ? <>
+                    <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={onEditImage} title="Edit image" aria-label="Edit image"><span>Edit</span></button>
+                    {canvas.selected.get(BASE_IMAGE_PROPERTY) === true && <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={replaceActivePageImage} title="Replace image" aria-label="Replace image"><span>Replace</span></button>}
+                    <button
+                      type="button"
+                      className="selected-image-toolbar-label-button selected-image-toolbar-edit-button"
+                      onClick={() => void (background.removed ? background.reset() : background.remove())}
+                      disabled={background.isRemoving}
+                      title={background.removed ? "Restore background" : "Remove background"}
+                      aria-label={background.removed ? "Restore background" : "Remove background"}
+                    >
+                      <span>{background.isRemoving ? "Removing…" : "BG Remover"}</span>
+                    </button>
+                    <button type="button" onClick={() => activateSelectedImageTool("adjust")} title="Adjust image" aria-label="Adjust image"><SlidersHorizontal size={18} /></button>
+                    <label className="selected-image-color-swatch" title="Tint image" aria-label="Tint image">
+                      <input
+                        type="color"
+                        value={imageTintColor}
+                        onChange={(event) => applyImageTint(event.target.value)}
+                        aria-label="Image tint color"
+                      />
+                    </label>
+                    <button type="button" onClick={() => tools.beginCrop()} title="Crop image" aria-label="Crop image"><Crop size={16} /></button>
+                    <button
+                      ref={flipButtonRef}
+                      type="button"
+                      className="selected-image-toolbar-label-button"
+                      aria-haspopup="menu"
+                      aria-expanded={flipMenuPosition !== null}
+                      onClick={() => {
+                        const bounds = flipButtonRef.current?.getBoundingClientRect()
+                        if (!bounds) return
+                        const menuHeight = 88
+                        setFlipMenuPosition(flipMenuPosition ? null : {
+                          left: Math.max(8, Math.min(window.innerWidth - 180, bounds.left)),
+                          top: bounds.bottom + menuHeight + 8 > window.innerHeight
+                            ? Math.max(8, bounds.top - menuHeight - 8)
+                            : bounds.bottom + 8,
+                        })
+                      }}
+                      title="Flip image"
+                      aria-label="Flip image"
+                    >
+                      <span>Flip</span>
+                    </button>
+                    {flipMenuPosition && createPortal(
+                      <div
+                        ref={flipMenuRef}
+                        className="selected-image-flip-menu"
+                        role="menu"
+                        aria-label="Flip image"
+                        style={{ left: flipMenuPosition.left, top: flipMenuPosition.top }}
+                      >
+                        <button type="button" role="menuitem" onClick={crop.flipHorizontal}>
+                          <FlipHorizontal2 size={17} /> Flip horizontal
+                        </button>
+                        <button type="button" role="menuitem" onClick={crop.flipVertical}>
+                          <FlipVertical2 size={17} /> Flip vertical
+                        </button>
+                      </div>,
+                      document.body,
+                    )}
+                    <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={() => activateSelectedImageTool("animate")} title="Animate image" aria-label="Animate image"><span>Animate</span></button>
+                  </> : <>
+                    <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={() => activateSelectedObjectTool("shapes")} title="Edit shape" aria-label="Edit shape"><span>Edit</span></button>
+                    <select
+                      className="selected-shape-replace-control"
+                      defaultValue=""
+                      aria-label="Replace selected object with a shape"
+                      title="Replace with a shape"
+                      disabled={canvas.selected.get('layerLocked') === true}
+                      onChange={(event) => {
+                        if (event.target.value) replaceSelectedShape(event.target.value as ShapeKind)
+                        event.currentTarget.value = ''
+                      }}
+                    >
+                      <option value="" disabled>Replace</option>
+                      {Object.entries(shapeNames).map(([kind, name]) => (
+                        <option key={kind} value={kind}>{name}</option>
+                      ))}
+                    </select>
+                    <label className="selected-image-color-swatch" title="Shape color" aria-label="Shape color">
+                      <input
+                        type="color"
+                        value={typeof canvas.selected.fill === "string" && /^#[\da-f]{6}$/i.test(canvas.selected.fill)
+                          ? canvas.selected.fill
+                          : typeof canvas.selected.stroke === "string" && /^#[\da-f]{6}$/i.test(canvas.selected.stroke)
+                            ? canvas.selected.stroke
+                            : shapes.fill}
+                        onChange={(event) => {
+                          const useStroke = !(typeof canvas.selected?.fill === "string" && /^#[\da-f]{6}$/i.test(canvas.selected.fill)) &&
+                            typeof canvas.selected?.stroke === "string" && /^#[\da-f]{6}$/i.test(canvas.selected.stroke)
+                          if (useStroke) {
+                            shapes.setStroke(event.target.value)
+                            shapes.updateAppearance("stroke", event.target.value)
+                          } else {
+                            shapes.setFill(event.target.value)
+                            shapes.updateAppearance("fill", event.target.value)
+                          }
+                        }}
+                        aria-label="Shape color"
+                      />
+                    </label>
+                    <button
+                      ref={flipButtonRef}
+                      type="button"
+                      className="selected-image-toolbar-label-button"
+                      aria-haspopup="menu"
+                      aria-expanded={flipMenuPosition !== null}
+                      onClick={() => {
+                        const bounds = flipButtonRef.current?.getBoundingClientRect()
+                        if (!bounds) return
+                        const menuHeight = 88
+                        setFlipMenuPosition(flipMenuPosition ? null : {
+                          left: Math.max(8, Math.min(window.innerWidth - 180, bounds.left)),
+                          top: bounds.bottom + menuHeight + 8 > window.innerHeight
+                            ? Math.max(8, bounds.top - menuHeight - 8)
+                            : bounds.bottom + 8,
+                        })
+                      }}
+                      title="Flip shape"
+                      aria-label="Flip shape"
+                    >
+                      <span>Flip</span>
+                    </button>
+                    {flipMenuPosition && createPortal(
+                      <div
+                        ref={flipMenuRef}
+                        className="selected-image-flip-menu"
+                        role="menu"
+                        aria-label="Flip shape"
+                        style={{ left: flipMenuPosition.left, top: flipMenuPosition.top }}
+                      >
+                        <button type="button" role="menuitem" onClick={() => { crop.flipHorizontal(); setFlipMenuPosition(null) }}>
+                          <FlipHorizontal2 size={17} /> Flip horizontal
+                        </button>
+                        <button type="button" role="menuitem" onClick={() => { crop.flipVertical(); setFlipMenuPosition(null) }}>
+                          <FlipVertical2 size={17} /> Flip vertical
+                        </button>
+                      </div>,
+                      document.body,
+                    )}
+                    <button type="button" onClick={() => shapes.updateAppearance('opacity', (canvas.selected?.opacity ?? 1) > 0.5 ? 0.5 : 1)} title="Toggle shape transparency" aria-label="Toggle shape transparency"><Blend size={17} /></button>
+                    <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={() => activateSelectedObjectTool("animate")} title="Animate shape" aria-label="Animate shape"><span>Animate</span></button>
+                  </>}
+                </div>
+                    </div>
+                  )}
+                <div
+                  className={`floating-object-toolbar${selectedObjectIsText ? ' selected-text-format-toolbar' : canvas.selectedIsImage ? ' selected-image-action-toolbar' : ''}`}
+                    ref={selectedObjectIsText ? selectedTextFormatToolbarRef : canvas.selectedIsImage || selectedObjectCanEditShape ? selectedImageActionToolbarRef : undefined}
+                    style={{
+                    left: selectedObjectIsText ? canvas.dimensions.width / 2 : (selectedTextAnchorBounds?.left ?? selectedBounds?.left ?? 0) + (selectedTextAnchorBounds?.width ?? selectedBounds?.width ?? 0) / 2,
+                    top: selectedObjectIsText ? 0 : (selectedTextAnchorBounds?.top ?? selectedBounds?.top ?? 0) - (selectedObjectIsChart ? 22 : 8),
+                    transform: `translate(-50%, ${selectedObjectIsText ? '0' : '-100%'}) scale(${1 / toolbarScale})`,
+                    }}
                   onPointerDown={(event) => event.stopPropagation()}
                 >
-                  {canvas.selected.get('layerLocked') === true ? (
+                  {selectedObjectIsChart && (
+                    <button type="button" onClick={() => activateSelectedObjectTool('charts')} aria-label="Edit chart" title="Edit chart"><ChartNoAxesColumnIncreasing size={18} /></button>
+                  )}
+                  {selectedObjectCanEditShape && (
+                    <button type="button" onClick={() => activateSelectedObjectTool('shapes')} aria-label="Edit shape" title="Edit shape"><SlidersHorizontal size={18} /></button>
+                  )}
+                  {text.selected && canvas.selected === text.selected && (
+                    <div className="selected-text-tools" aria-label="Selected text formatting">
+                      <select
+                        aria-label="Font family"
+                        title="Font family"
+                        value={text.selected.fontFamily ?? text.fontFamily}
+                        onChange={(event) => {
+                          text.setFontFamily(event.target.value)
+                          text.update("fontFamily", event.target.value)
+                        }}
+                      >
+                        {textFontFamilies.map((family) => <option key={family}>{family}</option>)}
+                      </select>
+                      <button
+                        type="button"
+                        title="Decrease font size"
+                        aria-label="Decrease font size"
+                        onClick={() => text.update("fontSize", Math.max(8, (text.selected?.fontSize ?? text.fontSize) - 1))}
+                      >
+                        <Minus size={16} />
+                      </button>
+                      <span className="selected-text-size" aria-live="polite">{text.selected.fontSize ?? text.fontSize}</span>
+                      <button
+                        type="button"
+                        title="Increase font size"
+                        aria-label="Increase font size"
+                        onClick={() => text.update("fontSize", Math.min(400, (text.selected?.fontSize ?? text.fontSize) + 1))}
+                      >
+                        <Plus size={16} />
+                      </button>
+                      <label className="selected-text-color" title="Text color" aria-label="Text color">
+                        <span
+                          className="selected-text-color-swatch"
+                          style={{ backgroundColor: typeof text.selected.fill === "string" ? text.selected.fill : text.color }}
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="color"
+                          aria-label="Text color"
+                          value={typeof text.selected.fill === "string" ? text.selected.fill : text.color}
+                          onChange={(event) => {
+                            text.setColor(event.target.value)
+                            text.update("fill", event.target.value)
+                          }}
+                        />
+                      </label>
+                      <span className="selected-text-divider" aria-hidden="true" />
+                      <button
+                        type="button"
+                        className={text.selected.fontWeight === "bold" ? "active" : ""}
+                        title="Bold"
+                        aria-label="Bold"
+                        aria-pressed={text.selected.fontWeight === "bold"}
+                        onClick={() => text.update("fontWeight", text.selected?.fontWeight === "bold" ? "normal" : "bold")}
+                      >
+                        <Bold size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className={text.selected.fontStyle === "italic" ? "active" : ""}
+                        title="Italic"
+                        aria-label="Italic"
+                        aria-pressed={text.selected.fontStyle === "italic"}
+                        onClick={() => text.update("fontStyle", text.selected?.fontStyle === "italic" ? "normal" : "italic")}
+                      >
+                        <Italic size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className={text.selected.underline ? "active" : ""}
+                        title="Underline"
+                        aria-label="Underline"
+                        aria-pressed={Boolean(text.selected.underline)}
+                        onClick={() => text.update("underline", !text.selected?.underline)}
+                      >
+                        <Underline size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className={text.selected.linethrough ? "active" : ""}
+                        title="Strikethrough"
+                        aria-label="Strikethrough"
+                        aria-pressed={Boolean(text.selected.linethrough)}
+                        onClick={() => text.update("linethrough", !text.selected?.linethrough)}
+                      >
+                        <Strikethrough size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className={/[a-z]/i.test(text.selected.text) && text.selected.text === text.selected.text.toUpperCase() ? "active" : ""}
+                        title="Toggle uppercase/lowercase"
+                        aria-label="Toggle uppercase/lowercase"
+                        aria-pressed={/[a-z]/i.test(text.selected.text) && text.selected.text === text.selected.text.toUpperCase()}
+                        onClick={() => {
+                          const currentText = text.selected?.text ?? ""
+                          const isUppercase = /[a-z]/i.test(currentText) && currentText === currentText.toUpperCase()
+                          text.update("text", isUppercase ? currentText.toLowerCase() : currentText.toUpperCase())
+                        }}
+                      >
+                        <span className="selected-text-case-icon">aA</span>
+                      </button>
+                      <span className="selected-text-divider" aria-hidden="true" />
+                      <button type="button" className={text.selected.textAlign === "left" ? "active" : ""} title="Align left" aria-label="Align left" aria-pressed={text.selected.textAlign === "left"} onClick={() => text.update("textAlign", "left")}><AlignLeft size={16} /></button>
+                      <button type="button" className={text.selected.textAlign === "center" ? "active" : ""} title="Align center" aria-label="Align center" aria-pressed={text.selected.textAlign === "center"} onClick={() => text.update("textAlign", "center")}><AlignCenter size={16} /></button>
+                      <button type="button" className={text.selected.textAlign === "right" ? "active" : ""} title="Align right" aria-label="Align right" aria-pressed={text.selected.textAlign === "right"} onClick={() => text.update("textAlign", "right")}><AlignRight size={16} /></button>
+                      <span className="selected-text-divider" aria-hidden="true" />
+                    </div>
+                  )}
+                  {String(canvas.selected.get('link') ?? '').trim() && <button type="button" onClick={openSelectedLink} aria-label="Open link" title="Open link"><Link2 size={18} /></button>}
+                  {!selectedObjectIsText && (canvas.selected.get('layerLocked') === true ? (
                     <>
-                      {String(canvas.selected.get('link') ?? '').trim() && <button type="button" onClick={openSelectedLink} aria-label="Open link" title="Open link"><Link2 size={18} /></button>}
                       <button type="button" onClick={openCommentDialog} aria-label="Comment" title="Comment"><MessageSquare size={18} /></button>
                       <button type="button" className="active" onClick={() => shapes.setLayerLocked(canvas.selected!, false)} aria-label="Unlock" title="Unlock"><LockKeyhole size={18} /></button>
                     </>
                   ) : (
                     <>
-                      {String(canvas.selected.get('link') ?? '').trim() && <button type="button" onClick={openSelectedLink} aria-label="Open link" title="Open link"><Link2 size={18} /></button>}
                       <button type="button" onClick={openCommentDialog} aria-label="Comment" title="Comment"><MessageSquare size={18} /></button>
                       <button type="button" onClick={() => shapes.setLayerLocked(canvas.selected!, true)} aria-label="Lock" title="Lock"><UnlockKeyhole size={18} /></button>
                       <button type="button" onClick={() => void shapes.duplicate()} aria-label="Duplicate" title="Duplicate"><CopyPlus size={18} /></button>
                       <button type="button" className="floating-delete-button" onClick={shapes.delete} aria-label="Delete" title="Delete"><Trash2 size={18} /></button>
                       <button ref={objectMenuTriggerRef} type="button" className={objectMenuOpen ? 'active' : ''} onClick={() => { setObjectMenuPosition(null); setObjectMenuOpen((open) => !open) }} aria-label="More options" title="More options" aria-expanded={objectMenuOpen}><Ellipsis size={20} /></button>
                     </>
-                  )}
+                  ))}
                   {objectMenuOpen && canvas.selected.get('layerLocked') !== true && createPortal(
                     <div
                       ref={objectMenuRef}
@@ -1956,6 +3122,32 @@ export function EditorWorkspace({
                     document.body,
                   )}
                 </div>
+                {selectedObjectIsText && selectedBounds && (
+                  <div
+                    className="floating-object-toolbar selected-text-action-toolbar"
+                    ref={selectedTextActionToolbarRef}
+                    style={{
+                      left: selectedBounds.left + selectedBounds.width / 2,
+                      top: selectedBounds.top - 8,
+                      transform: `translate(-50%, -100%) scale(${1 / toolbarScale})`,
+                    }}
+                    aria-label="Selected text actions"
+                    onPointerDown={(event) => event.stopPropagation()}
+                  >
+                    <button type="button" onClick={openCommentDialog} aria-label="Comment" title="Comment"><MessageSquare size={18} /></button>
+                    {canvas.selected.get('layerLocked') === true ? (
+                      <button type="button" className="active" onClick={() => shapes.setLayerLocked(canvas.selected!, false)} aria-label="Unlock" title="Unlock"><LockKeyhole size={18} /></button>
+                    ) : (
+                      <>
+                        <button type="button" onClick={() => shapes.setLayerLocked(canvas.selected!, true)} aria-label="Lock" title="Lock"><UnlockKeyhole size={18} /></button>
+                        <button type="button" onClick={() => void shapes.duplicate()} aria-label="Duplicate" title="Duplicate"><CopyPlus size={18} /></button>
+                        <button type="button" className="floating-delete-button" onClick={shapes.delete} aria-label="Delete" title="Delete"><Trash2 size={18} /></button>
+                        <button ref={objectMenuTriggerRef} type="button" className={objectMenuOpen ? 'active' : ''} onClick={() => { setObjectMenuPosition(null); setObjectMenuOpen((open) => !open) }} aria-label="More options" title="More options" aria-expanded={objectMenuOpen}><Ellipsis size={20} /></button>
+                      </>
+                    )}
+                  </div>
+                )}
+                </>
               )}
             </CanvasSurface>
             {commentDialogOpen && canvas.selected && (
@@ -2001,22 +3193,22 @@ export function EditorWorkspace({
                 </div>
               </div>
             )}
-            {(!canvas.hasDocument || uploadingInitialImage) &&
+            {((!canvas.hasDocument && activePageId === null && !pagesSwitching) || uploadingInitialImage) &&
             editorMode.active === "image" && (
               <UploadLanding
                 restoring={collaboration.loading}
                 onUploadStart={() => setUploadingInitialImage(true)}
                 onUploadFinish={() => setUploadingInitialImage(false)}
-                libraryItems={collaboration.libraryItems}
+                libraryItems={safeWorkspaceItems}
                 libraryLoading={collaboration.libraryLoading}
                 libraryError={collaboration.libraryError}
                 onRefreshLibrary={collaboration.refreshLibrary}
+                onCreateBlankCanvas={createWorkspaceCanvas}
                 onDeleteDocument={collaboration.deleteDocument}
-                onCreateBlankCanvas={createBlankWorkspace}
-                onOpenDocument={(documentId) => {
-                  void collaboration
-                    .openDocument(documentId)
-                    .catch(() => undefined);
+                onOpenDocument={(documentId, workspaceId) => {
+                  void openWorkspaceDocument(documentId, workspaceId).catch((error) => {
+                    tools.setNotice(error instanceof Error ? error.message : 'Workspace could not be opened.')
+                  })
                 }}
                 openingDocumentId={collaboration.openingDocumentId}
                 onUpload={(file, onProgress) =>
@@ -2042,17 +3234,18 @@ export function EditorWorkspace({
                   onUpload={async () => null}
                   onUploadStart={() => undefined}
                   onUploadFinish={() => undefined}
-                  libraryItems={collaboration.libraryItems}
+                  libraryItems={safeWorkspaceItems}
                   libraryLoading={collaboration.libraryLoading}
                   libraryError={collaboration.libraryError}
                   onRefreshLibrary={collaboration.refreshLibrary}
+                  onCreateBlankCanvas={createWorkspaceCanvas}
                   onDeleteDocument={collaboration.deleteDocument}
-                  onCreateBlankCanvas={createBlankWorkspace}
-                  onOpenDocument={(documentId) => {
-                    void collaboration
-                      .openDocument(documentId)
-                      .then(() => collaboration.closeWorkspace())
-                      .catch(() => undefined);
+                  onOpenDocument={(documentId, workspaceId) => {
+                    void openWorkspaceDocument(documentId, workspaceId)
+                      .then(collaboration.closeWorkspace)
+                      .catch((error) => {
+                        tools.setNotice(error instanceof Error ? error.message : 'Workspace could not be opened.')
+                      })
                   }}
                   openingDocumentId={collaboration.openingDocumentId}
                   initialView="workspace"
@@ -2273,6 +3466,10 @@ export function EditorWorkspace({
             </span>
 
           <div className="footer-zoom">
+
+          <span className="workspace-page-status" aria-label={`Page ${Math.max(1, orderedPageIds.indexOf(activePageId) + 1)} of ${orderedPageIds.length}`}>
+            Page {Math.max(1, orderedPageIds.indexOf(activePageId) + 1)} / {orderedPageIds.length}
+          </span>
             <button
               className={`zoom-button image-resize-lock${canvas.imageResizeLocked ? " active" : ""}`}
               onClick={canvas.toggleImageResizeLock}

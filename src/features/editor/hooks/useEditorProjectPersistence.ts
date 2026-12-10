@@ -4,7 +4,16 @@ import type {
   UseEditorProjectPersistenceOptions,
 } from '../model/types'
 import { getImageSourceTokens, restoreImageSourceTokens } from '../model/constants'
-import { loadProjectDraft, saveProjectDraft } from '../operations/projectStorage'
+import { getProjectDraftKey, loadProjectDraft, saveProjectDraft } from '../operations/projectStorage'
+import { AUTH_UPLOAD_ENTRY_KEY } from '../../auth/authSession'
+
+function hasFreshAuthEntryIntent() {
+  try {
+    return sessionStorage.getItem(AUTH_UPLOAD_ENTRY_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
 
 export function useEditorProjectPersistence({
   canvasRef,
@@ -27,17 +36,24 @@ export function useEditorProjectPersistence({
   setNotice,
 }: UseEditorProjectPersistenceOptions) {
   const restorationGenerationRef = useRef(0)
+  const draftKeyRef = useRef(getProjectDraftKey())
+   const skipDraftRestoreRef = useRef(hasFreshAuthEntryIntent())
+  const skipInitialDraftSaveRef = useRef(hasFreshAuthEntryIntent())
 
   useEffect(() => {
     if (!fabricCanvas) return
     let disposed = false
     const generation = ++restorationGenerationRef.current
+     if (skipDraftRestoreRef.current) {
+      try { sessionStorage.removeItem(AUTH_UPLOAD_ENTRY_KEY) } catch { /* Continue without session storage. */ }
+    }
 
-    void loadProjectDraft<PersistedEditorDraft>()
+    void loadProjectDraft<PersistedEditorDraft>(draftKeyRef.current)
       .then(async (draft) => {
         if (
           disposed ||
           generation !== restorationGenerationRef.current ||
+          skipDraftRestoreRef.current ||
           !draft ||
           userEditedBeforeDraftLoadRef.current ||
           new URLSearchParams(window.location.search).has("document")
@@ -90,6 +106,10 @@ export function useEditorProjectPersistence({
   useEffect(() => {
     const canvas = canvasRef.current
     if (!draftReady || !canvas) return
+    if (skipInitialDraftSaveRef.current) {
+      skipInitialDraftSaveRef.current = false
+      return
+    }
 
     const timer = window.setTimeout(() => {
       const draft: PersistedEditorDraft = {
@@ -104,7 +124,7 @@ export function useEditorProjectPersistence({
         keepRatio: resizeSettings.keepRatio,
         scaleArtwork: resizeSettings.scaleArtwork,
       }
-      void saveProjectDraft(draft).catch(() => {
+      void saveProjectDraft(draft, draftKeyRef.current).catch(() => {
         setNotice('This project could not be saved in browser storage.')
       })
     }, 350)

@@ -41,8 +41,7 @@ function getChartConfig(
   )
     return null;
   const normalize = (value: Partial<ChartConfig>) => {
-    const type =
-      typeof value.type === "string" && value.type in chartTypeLabels
+    const type = typeof value.type === "string" && value.type in chartTypeLabels
         ? value.type
         : "line";
     return {
@@ -895,6 +894,15 @@ export function ChartPanel() {
                 return (
                 <section className="chart-category" key={category.name}>
                   <h4>{category.name}</h4>
+                  {category.types.length > 3 && !search.trim() && (
+                    <SeeMoreButton
+                      expanded={expanded}
+                      onClick={() => setExpandedChartCategories((current) => expanded
+                        ? current.filter((name) => name !== category.name)
+                        : [...current, category.name],
+                      )}
+                    />
+                  )}
                   <div className="chart-type-grid">
                     {visibleTypes.map((type) => (
                       <button
@@ -914,15 +922,6 @@ export function ChartPanel() {
                       </button>
                     ))}
                   </div>
-                  {category.types.length > 3 && !search.trim() && (
-                    <SeeMoreButton
-                      expanded={expanded}
-                      onClick={() => setExpandedChartCategories((current) => expanded
-                        ? current.filter((name) => name !== category.name)
-                        : [...current, category.name],
-                      )}
-                    />
-                  )}
                 </section>
               )})}
             </div>

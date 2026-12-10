@@ -1,6 +1,7 @@
 
 import { useState } from 'react'
 import { RotateCcw } from 'lucide-react'
+import { FabricImage } from 'fabric'
 import { useEditor } from '../../EditorContext'
 import { filterPresets, filterThumbnailStyles } from '../../model/filters'
 import { SeeMoreButton } from './SeeMoreButton'
@@ -13,27 +14,48 @@ export function FiltersPanel() {
   if (!showAllFilters && selectedFilter && !visibleFilters.includes(selectedFilter)) {
     visibleFilters[visibleFilters.length - 1] = selectedFilter
   }
+ const selectedObject = canvas.selected
+  const selectedImageObject = selectedObject instanceof FabricImage ? selectedObject : null
+  const hasFilterTarget = selectedObject
+    ? Boolean(selectedImageObject)
+    : canvas.hasImage
+  const selectedImage = selectedImageObject
+    ? selectedImageObject.getElement()
+    : null
+  const thumbnailSource = selectedImage && 'src' in selectedImage
+    ? selectedImage.src || canvas.imageThumbnail
+    : canvas.imageThumbnail
 
   return (
     <div className="panel-content filters-content">
-      {!canvas.hasImage && (
-        <p className="panel-note">Upload an image to use photo filters.</p>
+        {!hasFilterTarget && (
+        <p className="panel-note">
+          {selectedObject
+            ? 'Select an image object to apply photo filters.'
+            : 'Upload an image to use photo filters.'}
+        </p>
       )}
 
+      {filterPresets.length > 6 && (
+        <SeeMoreButton
+          expanded={showAllFilters}
+          onClick={() => setShowAllFilters((expanded) => !expanded)}
+        />
+      )}
       <div className="filter-grid">
         {visibleFilters.map((preset) => (
           <button
             key={preset.id}
             type="button"
             className={`filter-card ${filterState.selected === preset.id ? 'selected' : ''}`}
-            disabled={!canvas.hasImage}
+               disabled={!hasFilterTarget}
             aria-pressed={filterState.selected === preset.id}
             onClick={() => filterState.setFilter(preset.id)}
             title={preset.description}
           >
-            {canvas.hasImage && canvas.imageThumbnail ? (
+            {thumbnailSource ? (
               <img
-                src={canvas.imageThumbnail}
+                src={thumbnailSource}
                 alt=""
                 className="filter-thumbnail"
                 style={{ filter: filterThumbnailStyles[preset.id] }}
@@ -45,12 +67,6 @@ export function FiltersPanel() {
           </button>
         ))}
       </div>
-      {filterPresets.length > 6 && (
-        <SeeMoreButton
-          expanded={showAllFilters}
-          onClick={() => setShowAllFilters((expanded) => !expanded)}
-        />
-      )}
       <label className="range-field filter-intensity">
         <span>
           Intensity <b>{filterState.intensity}%</b>
@@ -61,7 +77,7 @@ export function FiltersPanel() {
           max="100"
           step="1"
           value={filterState.intensity}
-          disabled={!canvas.hasImage || filterState.selected === 'original'}
+          disabled={!hasFilterTarget || filterState.selected === 'original'}
           onChange={(event) =>
             filterState.setIntensity(Number(event.target.value))
           }
@@ -71,7 +87,7 @@ export function FiltersPanel() {
       <button
         className="secondary-button full-button reset-button"
         type="button"
-        disabled={!canvas.hasImage}
+        disabled={!hasFilterTarget}
         onClick={filterState.reset}
       >
         <RotateCcw size={15} /> Reset filter

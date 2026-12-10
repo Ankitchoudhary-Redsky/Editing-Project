@@ -21,7 +21,7 @@ const textDesigns: Array<{
     design: {
       value: "Happy Birthday!",
       fontFamily: "Arial",
-      fontSize: 46,
+      fontSize: 160,
       color: "#fff4d6",
       fontWeight: "bold",
       outline: "#d94f73",
@@ -36,7 +36,7 @@ const textDesigns: Array<{
     design: {
       value: "Let's Celebrate!",
       fontFamily: "Georgia",
-      fontSize: 46,
+      fontSize: 160,
       color: "#f6c85f",
       fontStyle: "italic",
       textAlign: "center",
@@ -49,7 +49,7 @@ const textDesigns: Array<{
     design: {
       value: "Party Time!",
       fontFamily: "Arial",
-      fontSize: 50,
+      fontSize: 160,
       color: "#ff78a6",
       fontWeight: "bold",
       outline: "#632c66",
@@ -64,7 +64,7 @@ const textDesigns: Array<{
     design: {
       value: "Make a Wish",
       fontFamily: "Georgia",
-      fontSize: 44,
+      fontSize: 150,
       color: "#fff7e8",
       fontStyle: "italic",
       textAlign: "center",
@@ -77,7 +77,7 @@ const textDesigns: Array<{
     design: {
       value: "HEADLINE",
       fontFamily: "Arial",
-      fontSize: 48,
+      fontSize: 160,
       color: "#ffffff",
       fontWeight: "bold",
       textAlign: "center",
@@ -90,7 +90,7 @@ const textDesigns: Array<{
     design: {
       value: "Elegant",
       fontFamily: "Georgia",
-      fontSize: 42,
+      fontSize: 140,
       color: "#f5e6c8",
       fontStyle: "italic",
       textAlign: "center",
@@ -103,7 +103,7 @@ const textDesigns: Array<{
     design: {
       value: "POSTER",
       fontFamily: "Arial",
-      fontSize: 50,
+      fontSize: 180,
       color: "#f6bd4b",
       fontWeight: "bold",
       outline: "#38261b",
@@ -118,7 +118,7 @@ const textDesigns: Array<{
     design: {
       value: "Neon",
       fontFamily: "Verdana",
-      fontSize: 42,
+      fontSize: 140,
       color: "#ff68c8",
       fontWeight: "bold",
       outline: "#752455",
@@ -132,7 +132,7 @@ const textDesigns: Array<{
     design: {
       value: "CAPTION",
       fontFamily: "Arial",
-      fontSize: 22,
+      fontSize: 150,
       color: "#ffffff",
       fontWeight: "bold",
       backgroundColor: "#245a4a",
@@ -145,7 +145,7 @@ const textDesigns: Array<{
     design: {
       value: "a little note",
       fontFamily: "Georgia",
-      fontSize: 30,
+      fontSize: 140,
       color: "#ffffff",
       fontStyle: "italic",
       shadow: "soft",
@@ -203,12 +203,12 @@ export function TextPanel() {
             ))}
           </div>
           <button
-            className="secondary-button full-button"
+            className="secondary-button full-button see-more-button"
             type="button"
             aria-expanded={showAllDesigns}
             onClick={() => setShowAllDesigns((expanded) => !expanded)}
           >
-            {showAllDesigns ? "See less" : "See more"}
+            {showAllDesigns ? "See less" : "See all"}
           </button>
         </section>
         {text.selected && (

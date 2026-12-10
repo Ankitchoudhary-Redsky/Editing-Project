@@ -146,6 +146,12 @@ export function ShadowPanel() {
             <div className="shadow-heading-row">
               <div><span className="field-label">Shadow style</span><p>Choose a preset</p></div>
             </div>
+            {presets.length + 1 > 6 && (
+              <SeeMoreButton
+                expanded={showAllPresets}
+                onClick={() => setShowAllPresets((expanded) => !expanded)}
+              />
+            )}
             <div className="shadow-preset-grid" role="group" aria-label="Shadow presets">
               <button
                 type="button"
@@ -178,12 +184,6 @@ export function ShadowPanel() {
                 )
               })}
             </div>
-            {presets.length + 1 > 6 && (
-              <SeeMoreButton
-                expanded={showAllPresets}
-                onClick={() => setShowAllPresets((expanded) => !expanded)}
-              />
-            )}
           </section>
 
           <section className="shadow-section shadow-controls">

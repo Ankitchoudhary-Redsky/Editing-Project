@@ -69,6 +69,7 @@ export class EditableThreeDEmoji extends Rect {
   private camera: THREE_TYPES.PerspectiveCamera
   private model: THREE_TYPES.Object3D | null = null
   private rotationDrag: { axis: RotationAxis; lastX: number; lastY: number } | null = null
+  private rotationChanged = false
   private disposed = false
 
   private constructor(asset: ThreeDEmojiAsset, options: EditableThreeDEmojiOptions = {}) {
@@ -153,6 +154,7 @@ export class EditableThreeDEmoji extends Rect {
   beginRotationDrag(event: TPointerEvent, axis: RotationAxis) {
     const point = getClientPoint(event)
     if (!point) return
+    this.rotationChanged = false
     this.rotationDrag = { axis, lastX: point.x, lastY: point.y }
   }
 
@@ -166,12 +168,16 @@ export class EditableThreeDEmoji extends Rect {
     drag.lastY = point.y
     if (!deltaX && !deltaY) return false
     this.rotateFromDrag(deltaX, deltaY, drag.axis === 'z' || ('shiftKey' in event && event.shiftKey === true))
+    this.rotationChanged = true
     this.canvas?.requestRenderAll()
     return true
   }
 
   finishRotationDrag() {
     this.rotationDrag = null
+    const changed = this.rotationChanged
+    this.rotationChanged = false
+    return changed
   }
 
   _render(context: CanvasRenderingContext2D) {

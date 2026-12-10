@@ -3,9 +3,48 @@ import type { StickerAnimationAsset } from '../model/types'
 const DATABASE_NAME = 'estudio-projects'
 const STORE_NAME = 'drafts'
 const DRAFT_KEY = 'current-project'
+const DRAFT_SESSION_KEY = 'estudio-project-draft-session-v1'
 const STICKER_ANIMATION_KEY_PREFIX = 'sticker-animation:'
+const DELETED_PAGE_DOCUMENTS_KEY = 'estudio-deleted-page-documents-v1'
 let databasePromise: Promise<IDBDatabase> | null = null
 let writeQueue: Promise<void> = Promise.resolve()
+
+export function markPageDocumentDeleted(documentId: string): void {
+  try {
+    const stored = localStorage.getItem(DELETED_PAGE_DOCUMENTS_KEY)
+    const ids: unknown = stored ? JSON.parse(stored) : []
+    const deletedIds = Array.isArray(ids)
+      ? ids.filter((id): id is string => typeof id === 'string')
+      : []
+    if (!deletedIds.includes(documentId)) deletedIds.push(documentId)
+    localStorage.setItem(DELETED_PAGE_DOCUMENTS_KEY, JSON.stringify(deletedIds))
+  } catch {
+    // Continue with the remote deletion if browser storage is unavailable.
+  }
+}
+
+export function unmarkPageDocumentDeleted(documentId: string): void {
+  try {
+    const stored = localStorage.getItem(DELETED_PAGE_DOCUMENTS_KEY)
+    const ids: unknown = stored ? JSON.parse(stored) : []
+    const deletedIds = Array.isArray(ids)
+      ? ids.filter((id): id is string => typeof id === 'string' && id !== documentId)
+      : []
+    localStorage.setItem(DELETED_PAGE_DOCUMENTS_KEY, JSON.stringify(deletedIds))
+  } catch {
+    // Continue if browser storage is unavailable.
+  }
+}
+
+export function getDeletedPageDocumentIds(): Set<string> {
+  try {
+    const stored = localStorage.getItem(DELETED_PAGE_DOCUMENTS_KEY)
+    const ids: unknown = stored ? JSON.parse(stored) : []
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
 
 function openDatabase(): Promise<IDBDatabase> {
   if (databasePromise) return databasePromise
@@ -53,16 +92,39 @@ function enqueueWrite(operation: (store: IDBObjectStore) => void): Promise<void>
   return write
 }
 
-export async function loadProjectDraft<T>(): Promise<T | undefined> {
+export function getProjectDraftKey(): string {
+  try {
+    let sessionId = sessionStorage.getItem(DRAFT_SESSION_KEY)
+    if (!sessionId) {
+      sessionId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+      sessionStorage.setItem(DRAFT_SESSION_KEY, sessionId)
+    }
+    return `${DRAFT_KEY}:${sessionId}`
+  } catch {
+    return DRAFT_KEY
+  }
+}
+
+export async function loadProjectDraft<T>(key = DRAFT_KEY): Promise<T | undefined> {
   const database = await openDatabase()
 
   return new Promise((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, 'readonly')
-    const request = transaction.objectStore(STORE_NAME).get(DRAFT_KEY)
+    const store = transaction.objectStore(STORE_NAME)
+    const request = store.get(key)
     let draft: T | undefined
 
     request.onsuccess = () => {
       draft = request.result as T | undefined
+      if (draft === undefined && key !== DRAFT_KEY) {
+        const legacyRequest = store.get(DRAFT_KEY)
+        legacyRequest.onsuccess = () => {
+          draft = legacyRequest.result as T | undefined
+        }
+        legacyRequest.onerror = () => reject(legacyRequest.error)
+      }
     }
     request.onerror = () => reject(request.error)
     transaction.oncomplete = () => resolve(draft)
@@ -71,9 +133,9 @@ export async function loadProjectDraft<T>(): Promise<T | undefined> {
   })
 }
 
-export function saveProjectDraft<T>(draft: T): Promise<void> {
+export function saveProjectDraft<T>(draft: T, key = DRAFT_KEY): Promise<void> {
   return enqueueWrite((store) => {
-    store.put(draft, DRAFT_KEY)
+    store.put(draft, key)
   })
 }
 

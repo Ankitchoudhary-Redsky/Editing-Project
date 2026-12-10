@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
-import { Canvas, type FabricObject } from 'fabric'
+import { Canvas, IText, type FabricObject } from 'fabric'
 import { EditableThreeDShape,disposeSharedThreeDRenderer } from '../operations/EditableThreeDShape'
 import { EditableThreeDEmoji } from '../operations/EditableThreeDEmoji'
+import { wrapExistingText } from '../operations/textObjects'
 
 function calculateFitScale(canvas: Canvas, stage: HTMLDivElement) {
   const bounds = stage.getBoundingClientRect()
@@ -102,6 +103,10 @@ export function useFabricCanvas({
         changed()
       }
       const selectionChanged = () => {
+      const selected = canvas?.getActiveObject()
+      if (canvas && selected instanceof IText) {
+        wrapExistingText(canvas, selected)
+      }
       const rotationControl = canvas?.getActiveObject()?.controls?.mtr
       if (rotationControl) {
         rotationControl.visible = false

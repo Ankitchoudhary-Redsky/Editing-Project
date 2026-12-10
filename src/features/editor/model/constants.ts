@@ -23,6 +23,7 @@ FabricObject.customProperties = Array.from(
     "name",
     "chartType",
     "chartConfigJson",
+    "textAnimation",
     "pixelStudioEditSettings",
   ]),
 );
@@ -31,7 +32,6 @@ export const BACKGROUND_IMAGE_NAME = "__pixel_studio_background_image__";
 export const BASE_IMAGE_PROPERTY = 'isBaseImage'
 export const DEFAULT_PAGE_WIDTH = 1200
 export const DEFAULT_PAGE_HEIGHT = 800
-
 export function hasCanvasDocument(canvas: Canvas) {
   if (canvas.getObjects().length > 0) return true
   const background = typeof canvas.backgroundColor === 'string'
@@ -39,7 +39,6 @@ export function hasCanvasDocument(canvas: Canvas) {
     : ''
   return Boolean(background && background !== 'transparent' && background !== 'rgba(0,0,0,0)')
 }
-
 export const DRAWING_LAYER_NAME = '__pixel_studio_drawing_layer__'
 export const LAYER_DISPLAY_NAME_PROPERTY = 'layerDisplayName'
 FabricObject.customProperties = Array.from(new Set([...FabricObject.customProperties, 'comment', 'comments']))

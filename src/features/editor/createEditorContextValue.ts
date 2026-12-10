@@ -157,6 +157,7 @@ export function createEditorContextValue({
       beginPreview: toolActions.beginAdjustmentPreview,
       finishPreview: toolActions.finishAdjustmentPreview,
       reset: toolActions.resetAdjustments,
+      applyAdvanced: toolActions.applyAdvancedAdjustment,
     },
     preview: {
       open: settings.previewOpen,

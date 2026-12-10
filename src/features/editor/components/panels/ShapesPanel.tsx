@@ -9,7 +9,6 @@ import {
 import { useEditor } from '../../EditorContext'
 import { BACKGROUND_IMAGE_NAME, shapeNames } from '../../model/constants'
 import type { ShapeKind } from '../../model/types'
-import { SeeMoreButton } from './SeeMoreButton'
 import { prepareThreeDShapes } from '../../operations/EditableThreeDShape'
 import {
   addThreeDCharacter,
@@ -24,7 +23,6 @@ import {
   threeDShapeGroups,
   updateThreeDRotation,
 } from '../../operations/threeDShapes'
-import { threeDEmojiAssets, type ThreeDEmojiCategory } from '../../operations/threeDEmojiAssets'
 const lineStyles = [
   { style: 'straight', label: 'Straight', icon: Minus },
   { style: 'curve-up', label: 'Curve up', icon: Spline },
@@ -52,13 +50,12 @@ const shapeChoices = [
 
 export function ShapesPanel() {
   const { canvas, fabricCanvas, shapes, tools } = useEditor()
-  const { mode, setMode } = shapes
+  const { mode } = shapes
   const [addingShape, setAddingShape] = useState(false)
   const [threeDSearch, setThreeDSearch] = useState('')
-  const [expandedLists, setExpandedLists] = useState<string[]>([])
+  const [expanded2DSections, setExpanded2DSections] = useState<Record<string, boolean>>({})
+  const [expanded3DSections, setExpanded3DSections] = useState<Record<string, boolean>>({})
   const [loadingEmojiPreviews, setLoadingEmojiPreviews] = useState<Record<string, boolean>>({})
-  const [active3DGroup, setActive3DGroup] = useState<(typeof threeDShapeGroups)[number]>(threeDShapeGroups[0])
-  const [activeEmojiCategory, setActiveEmojiCategory] = useState<'All' | ThreeDEmojiCategory | (typeof generatedEmojiCategories)[number]>('All')
   const [emojiPreviews, setEmojiPreviews] = useState<Record<string, string>>({})
   const selectedThreeDName = String(canvas.selected?.get('name') ?? '')
   const hasSelectedThreeDObject = selectedThreeDName.startsWith('3D ')
@@ -74,27 +71,25 @@ export function ShapesPanel() {
     const selectedShape = threeDShapeChoices.find(
       (shape) => shape.kind === shapes.threeDKind
     )
-    const isValidDrawingCategory = mode === '3d' && active3DGroup !== 'Emojis' && selectedShape?.group === active3DGroup
+    const isValidDrawingCategory = mode === '3d' && Boolean(selectedShape)
     canvasState.isDrawingThreeDShape = isValidDrawingCategory
     fabricCanvas.discardActiveObject()
     fabricCanvas.requestRenderAll()
-  }, [mode, active3DGroup, shapes.threeDKind, fabricCanvas])
+  }, [mode, shapes.threeDKind, fabricCanvas])
 
   const filteredThreeDChoices = threeDShapeChoices.filter((shape) =>
     shape.label.toLowerCase().includes(threeDSearch.trim().toLowerCase()),
   )
   const filteredThreeDEmojiChoices = threeDEmojiChoices.filter((emoji) =>
-    (activeEmojiCategory === 'All' || emoji.category === activeEmojiCategory)
-    && `${emoji.label} ${emoji.emoji}`.toLowerCase().includes(threeDSearch.trim().toLowerCase()),
+    `${emoji.label} ${emoji.emoji}`.toLowerCase().includes(threeDSearch.trim().toLowerCase()),
   )
 
   useEffect(() => {
-    if (mode !== '3d' || active3DGroup !== 'Emojis') return
+    if (mode !== '3d') return
     let cancelled = false
     const searchTerm = threeDSearch.trim().toLowerCase()
     const emojisToRender = threeDEmojiChoices.filter((emoji) =>
-      (activeEmojiCategory === 'All' || emoji.category === activeEmojiCategory) 
-      && `${emoji.label} ${emoji.emoji}`.toLowerCase().includes(searchTerm) && !emojiPreviews[emoji.emoji])
+      `${emoji.label} ${emoji.emoji}`.toLowerCase().includes(searchTerm) && !emojiPreviews[emoji.emoji])
     emojisToRender.forEach((emoji) => {
       setLoadingEmojiPreviews((current) => ({ ...current, [emoji.emoji]: true }))
       void renderThreeDEmojiThumbnail(emoji.emoji)
@@ -115,35 +110,16 @@ export function ShapesPanel() {
     return () => {
       cancelled = true
     }
-  }, [active3DGroup, activeEmojiCategory, mode, threeDSearch, emojiPreviews])
+  }, [mode, threeDSearch, emojiPreviews])
 
-  const filteredThreeDEmojiAssets = threeDEmojiAssets.filter((emoji) =>
-    (activeEmojiCategory === 'All' || emoji.category === activeEmojiCategory) &&
-    `${emoji.displayName} ${emoji.category}`.toLowerCase().includes(threeDSearch.trim().toLowerCase()),
-  )
-
-  const isListExpanded = (id: string) => expandedLists.includes(id)
-      const toggleList = (id: string) => {
-        setExpandedLists((current) => current.includes(id)
-          ? current.filter((item) => item !== id)
-          : [...current, id])
-      }
-      const activeThreeDShapes = filteredThreeDChoices.filter((shape) => shape.group === active3DGroup)
-      const threeDShapeListId = `3d-shapes-${active3DGroup}`
-      const visibleThreeDShapes = isListExpanded(threeDShapeListId)
-        ? activeThreeDShapes
-        : activeThreeDShapes.slice(0, 6)
-      const selectedThreeDShape = activeThreeDShapes.find((shape) => shape.kind === shapes.threeDKind)
-      if (!isListExpanded(threeDShapeListId) && selectedThreeDShape && !visibleThreeDShapes.includes(selectedThreeDShape)) {
-        visibleThreeDShapes[visibleThreeDShapes.length - 1] = selectedThreeDShape
-      }
       const filteredThreeDCharacters = threeDCharacters.filter((character) => character.includes(threeDSearch.trim().toUpperCase()))
-      // const visibleThreeDCharacters = isListExpanded('3d-characters')
-      //   ? filteredThreeDCharacters
-      //   : filteredThreeDCharacters.slice(0, 6)
-      const visibleThreeDEmojiChoices = isListExpanded(`3d-emojis-${activeEmojiCategory}`)
-        ? filteredThreeDEmojiChoices
-        : filteredThreeDEmojiChoices.slice(0, 6)
+      const is3DSectionExpanded = (id: string) => Boolean(expanded3DSections[id] || threeDSearch.trim())
+      const toggle3DSection = (id: string) => {
+        setExpanded3DSections((current) => ({ ...current, [id]: !current[id] }))
+      }
+      const toggle2DSection = (id: string) => {
+        setExpanded2DSections((current) => ({ ...current, [id]: !current[id] }))
+      }
 
   const add3DElement = async (label: string, render: () => Promise<void>) => {
     if (!canvas.hasDocument || !fabricCanvas || addingShape) return
@@ -163,8 +139,8 @@ export function ShapesPanel() {
   const chooseThreeDShape = async (kind: (typeof threeDShapeChoices)[number]['kind'], label: string) => {
     if (addingShape) return
     const selectedShape = threeDShapeChoices.find((shape) => shape.kind === kind)
-    if (!selectedShape || selectedShape.group !== active3DGroup) {
-      tools.setNotice('Please select a shape from the active category.')
+    if (!selectedShape) {
+      tools.setNotice('Please select a 3D shape.')
       return
     }
     deselectCanvasObject()
@@ -203,10 +179,6 @@ export function ShapesPanel() {
   const backgroundLayer = canvas.objects.find((object) => object.get('name') === BACKGROUND_IMAGE_NAME)
   return (
     <div className="panel-content">
-      <div className="shape-mode-switch" role="group" aria-label="Shape type">
-        <button type="button" disabled={!canvas.hasDocument} className={mode === '2d' ? 'selected' : ''} aria-pressed={mode === '2d'} onClick={() => { deselectCanvasObject(); setMode('2d'); tools.setActive('shapes') }}>2D shapes</button>
-        <button type="button" disabled={!canvas.hasDocument} className={mode === '3d' ? 'selected' : ''} aria-pressed={mode === '3d'} onClick={() => { deselectCanvasObject(); setMode('3d'); tools.setActive('shapes') }}>3D shapes</button>
-      </div>
       {mode === '2d' && backgroundLayer && (
         <button
           type="button"
@@ -235,35 +207,46 @@ export function ShapesPanel() {
       <fieldset className="panel-control-group" disabled={!canvas.hasDocument}>
         {mode === '2d' ? <>
         {shapeChoices.map(({ label, choices }) => {
-          const listId = `shape-list-${label}`
-          const expanded = isListExpanded(listId)
-          const visibleChoices: Array<{ kind: ShapeKind; icon: typeof Square }> = expanded ? [...choices] : choices.slice(0, 6)
-          const selectedChoice = choices.find((choice) => choice.kind === shapes.kind)
-          if (!expanded && selectedChoice && !visibleChoices.some(({kind}) => kind === selectedChoice.kind)) {
+          const expanded = Boolean(expanded2DSections[label])
+          const visibleChoices = expanded ? [...choices] : choices.slice(0, 4)
+          const selectedChoice = choices.find(({ kind }) => kind === shapes.kind)
+          if (!expanded && selectedChoice && !visibleChoices.some(({ kind }) => kind === selectedChoice.kind)) {
             visibleChoices[visibleChoices.length - 1] = selectedChoice
           }
-          return (<section key={label} className="control-section">
-          <span className="field-label">{label}</span>
-          <div className="shape-grid">
-            {visibleChoices.map(({ kind, icon: Icon }) => (
-              <button
-                key={kind}
-                type="button"
-                className={`shape-choice ${shapes.kind === kind ? 'selected' : ''}`}
-                onClick={() => shapes.setKind(kind as ShapeKind)}
-                title={shapeNames[kind]}
-                aria-pressed={shapes.kind === kind}
-              >
-                <Icon size={22} strokeWidth={1.7} />
-                <span>{shapeNames[kind]}</span>
-              </button>
-            ))}
-          </div>
-          {choices.length > 6 && (
-            <SeeMoreButton expanded={expanded} onClick={() => toggleList(listId)} />
-          )}
-        </section>
-        )})}
+          return (
+            <section key={label} className="control-section">
+              <div className="three-d-group-heading">
+                <span className="field-label">{label}</span>
+                {choices.length > 4 && (
+                  <button
+                    type="button"
+                    className="three-d-see-all see-more-button"
+                    aria-expanded={expanded}
+                    onClick={() => toggle2DSection(label)}
+                  >
+                    {expanded ? 'See less' : 'See all'}
+                  </button>
+                )}
+              </div>
+              <div className="shape-grid">
+                {visibleChoices.map(({ kind, icon: Icon }) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={`shape-choice ${shapes.kind === kind ? 'selected' : ''}`}
+                    data-shape={kind}
+                    onClick={() => shapes.setKind(kind as ShapeKind)}
+                    title={shapeNames[kind]}
+                    aria-pressed={shapes.kind === kind}
+                  >
+                    <Icon size={22} strokeWidth={1.7} />
+                    <span>{shapeNames[kind]}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )
+        })}
         {shapes.kind === 'line' && <section className="control-section">
           <span className="field-label">Line style</span>
           <div className="line-style-grid" role="group" aria-label="Line style">
@@ -359,52 +342,59 @@ export function ShapesPanel() {
             value={threeDSearch}
             onChange={(event) => setThreeDSearch(event.target.value)}
           />
-          <div className="three-d-category-tabs" role="group" aria-label="3D element categories">
-            {threeDShapeGroups.map((group) => (
-              <button
-                key={group}
-                type="button"
-                className={active3DGroup === group ? 'selected' : ''}
-                aria-pressed={active3DGroup === group}
-                onClick={() => { deselectCanvasObject(); setActive3DGroup(group)}}
-              >
-                {group === 'Basic Objects' ? 'Basic' : group === 'Advanced Shapes' ? 'Advanced' : group === 'Symbols & Icons' ? 'Icons' : group === 'Letters & Numbers' ? 'A-Z' : 'Emoji'}
-              </button>
-            ))}
-          </div>
           {hasSelectedThreeDObject && canvas.selected instanceof FabricImage && isThreeDRotatable(canvas.selected) && fabricCanvas && <ThreeDCharacterControls
             key={`${selectedThreeDName}-${fabricCanvas.getObjects().indexOf(canvas.selected)}`}
             object={canvas.selected}
             fabricCanvas={fabricCanvas}
             setNotice={tools.setNotice}
           />}
-          {active3DGroup === 'Basic Objects' || active3DGroup === 'Advanced Shapes' || active3DGroup === 'Symbols & Icons' ? (
+          {threeDShapeGroups
+            .filter((group) => group !== 'Letters & Numbers' && group !== 'Emojis')
+            .map((group) => {
+              const groupShapes = filteredThreeDChoices.filter((shape) => shape.group === group)
+              if (!groupShapes.length) return null
+              const expanded = is3DSectionExpanded(group)
+              const visibleShapes = expanded ? groupShapes : groupShapes.slice(0, 4)
+              return (
+                <section key={group} className="three-d-shape-group">
+                  <div className="three-d-group-heading">
+                    <span className="field-label">{group}</span>
+                    {groupShapes.length > 4 && !threeDSearch.trim() && (
+                      <button type="button" className="three-d-see-all see-more-button" aria-expanded={expanded} onClick={() => toggle3DSection(group)}>
+                        {expanded ? 'See less' : 'See all'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="three-d-shape-grid">
+                    {visibleShapes.map((shape) => (
+                      <button
+                        key={shape.kind}
+                        type="button"
+                        className={`three-d-shape-choice ${shapes.threeDKind === shape.kind ? 'selected' : ''}`}
+                        disabled={addingShape}
+                        onClick={() => void chooseThreeDShape(shape.kind, shape.label)}
+                        title={`Select ${shape.label} drawing tool`}
+                      >
+                        <span className={`three-d-shape-preview model-${shape.kind}`} style={{ '--shape-color': shape.color } as React.CSSProperties} aria-hidden="true" />
+                        <span>{shape.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )
+            })}
+          {filteredThreeDCharacters.length > 0 && (
             <section className="three-d-shape-group">
-              <span className="field-label">{active3DGroup}</span>
-              <div className="three-d-shape-grid">
-                {visibleThreeDShapes.map((shape) => (
-                  <button
-                    key={shape.kind}
-                    type="button"
-                    className={`three-d-shape-choice ${shapes.threeDKind === shape.kind ? 'selected' : ''}`}
-                    disabled={addingShape}
-                    onClick={() => void chooseThreeDShape(shape.kind, shape.label)}
-                    title={`Select ${shape.label} drawing tool`}
-                  >
-                    <span className={`three-d-shape-preview model-${shape.kind}`} style={{ '--shape-color': shape.color } as React.CSSProperties} aria-hidden="true" />
-                    <span>{shape.label}</span>
+              <div className="three-d-group-heading">
+                <span className="field-label">Letters & Numbers</span>
+                {filteredThreeDCharacters.length > 12 && !threeDSearch.trim() && (
+                  <button type="button" className="three-d-see-all see-more-button" aria-expanded={is3DSectionExpanded('characters')} onClick={() => toggle3DSection('characters')}>
+                    {is3DSectionExpanded('characters') ? 'See less' : 'See all'}
                   </button>
-                ))}
+                )}
               </div>
-              {activeThreeDShapes.length > 6 && (
-                <SeeMoreButton expanded={isListExpanded(threeDShapeListId)} onClick={() => toggleList(threeDShapeListId)} />
-              )}
-            </section>
-          ) : active3DGroup === 'Letters & Numbers' ? (
-            <section className="three-d-shape-group">
-              <span className="field-label">Extruded characters</span>
               <div className="three-d-character-grid">
-                {threeDCharacters.filter((character) => character.includes(threeDSearch.trim().toUpperCase())).map((character) => (
+                {(is3DSectionExpanded('characters') ? filteredThreeDCharacters : filteredThreeDCharacters.slice(0, 12)).map((character) => (
                   <button
                     key={character}
                     type="button"
@@ -415,61 +405,56 @@ export function ShapesPanel() {
                   >{character}</button>
                 ))}
               </div>
-              {filteredThreeDCharacters.length > 6 && (
-                <SeeMoreButton expanded={isListExpanded('3d-characters')} onClick={() => toggleList('3d-characters')} />
-              )}
-            </section>
-          ) : (
-            <section className="three-d-shape-group">
-              <span className="field-label">3D Emoji Library</span>
-              <div className="three-d-category-tabs emoji-category-tabs" role="group" aria-label="Emoji categories">
-                {(['All', ...new Set([...generatedEmojiCategories])] as const).map((category) => (
-                  <button
-                    key={category}
-                    type="button"
-                    className={activeEmojiCategory === category ? 'selected' : ''}
-                    aria-pressed={activeEmojiCategory === category}
-                    onClick={() => setActiveEmojiCategory(category)}
-                  >{category}</button>
-                ))}
-              </div>
-              <div className="three-d-emoji-grid generated-emoji-grid">
-                {visibleThreeDEmojiChoices.map((emoji) => {
-                  const isPreviewLoading = loadingEmojiPreviews[emoji.emoji]
-                  const preview = emojiPreviews[emoji.emoji]
-                  return (
-                    <button
-                      key={`generated-${emoji.emoji}`}
-                      type="button"
-                      className="three-d-emoji-choice"
-                      disabled={addingShape}
-                      onClick={() => void addGeneratedEmoji(emoji)}
-                      aria-label={`Add 3D ${emoji.label} emoji`}
-                      title={`Add ${emoji.label}`}
-                    >
-                      <span className="three-d-emoji-preview" aria-hidden="true">
-                        {preview ? (
-                          <img src={preview} alt="" width="50" height="50" />
-                        ) : isPreviewLoading ? (
-                          <span className="emoji-loading-spinner" />
-                        ) : (
-                          <span>{emoji.emoji}</span>
-                        )}
-                      </span>
-                      <small>{emoji.label}</small>
-                    </button>
-                  )})}
-              </div>
-              {filteredThreeDEmojiChoices.length > 6 && (
-                <SeeMoreButton expanded={isListExpanded(`3d-emojis-${activeEmojiCategory}`)} onClick={() => toggleList(`3d-emojis-${activeEmojiCategory}`)} />
-              )}
             </section>
           )}
-          {active3DGroup === 'Basic Objects' || active3DGroup === 'Advanced Shapes' || active3DGroup === 'Symbols & Icons'
-            ? filteredThreeDChoices.filter((shape) => shape.group === active3DGroup).length === 0 && <p className="panel-note">No matching 3D elements.</p>
-            : active3DGroup === 'Letters & Numbers'
-              ? threeDCharacters.filter((character) => character.includes(threeDSearch.trim().toUpperCase())).length === 0 && <p className="panel-note">No matching characters.</p>
-                : filteredThreeDEmojiChoices.length === 0 && filteredThreeDEmojiAssets.length === 0 && <p className="panel-note">No matching 3D emojis.</p>}
+          {generatedEmojiCategories.map((category) => {
+            const categoryEmojis = filteredThreeDEmojiChoices.filter((emoji) => emoji.category === category)
+            if (!categoryEmojis.length) return null
+            const expanded = is3DSectionExpanded(`emoji-${category}`)
+            return (
+              <section key={category} className="three-d-shape-group">
+                <div className="three-d-group-heading">
+                  <span className="field-label">{category} emojis</span>
+                  {categoryEmojis.length > 4 && !threeDSearch.trim() && (
+                    <button type="button" className="three-d-see-all see-more-button" aria-expanded={expanded} onClick={() => toggle3DSection(`emoji-${category}`)}>
+                      {expanded ? 'See less' : 'See all'}
+                    </button>
+                  )}
+                </div>
+                <div className="three-d-emoji-grid generated-emoji-grid">
+                  {(expanded ? categoryEmojis : categoryEmojis.slice(0, 4)).map((emoji) => {
+                    const isPreviewLoading = loadingEmojiPreviews[emoji.emoji]
+                    const preview = emojiPreviews[emoji.emoji]
+                    return (
+                      <button
+                        key={`generated-${emoji.emoji}`}
+                        type="button"
+                        className="three-d-emoji-choice"
+                        disabled={addingShape}
+                        onClick={() => void addGeneratedEmoji(emoji)}
+                        aria-label={`Add 3D ${emoji.label} emoji`}
+                        title={`Add ${emoji.label}`}
+                      >
+                        <span className="three-d-emoji-preview" aria-hidden="true">
+                          {preview ? (
+                            <img src={preview} alt="" width="50" height="50" />
+                          ) : isPreviewLoading ? (
+                            <span className="emoji-loading-spinner" />
+                          ) : (
+                            <span>{emoji.emoji}</span>
+                          )}
+                        </span>
+                        <small>{emoji.label}</small>
+                      </button>
+                    )
+                  })}
+                </div>
+              </section>
+            )
+          })}
+          {!filteredThreeDChoices.length && !filteredThreeDCharacters.length && !filteredThreeDEmojiChoices.length && (
+            <p className="panel-note">No matching 3D elements.</p>
+          )}
         </section>}
       </fieldset>
       <p className="panel-note draw-hint">{!canvas.hasDocument ? 'Add a layer to use shape tools.' : mode === '2d' ? `Drag to draw a ${shapeNames[shapes.kind].toLowerCase()}; hold Shift to constrain proportions.` : `Drag to draw a 3D ${threeDShapeChoices.find((shape) => shape.kind === shapes.threeDKind)?.label.toLowerCase() ?? 'shape'}. Drag the center handle to rotate X/Y; drag the upper-right handle to rotate Z.`}</p>

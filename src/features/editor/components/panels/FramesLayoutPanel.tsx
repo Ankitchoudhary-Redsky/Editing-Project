@@ -159,12 +159,12 @@ export function FramesLayoutPanel() {
           ))}
         </div>
         <button
-          className="secondary-button full-button"
+          className="secondary-button full-button see-more-button"
           type="button"
           aria-expanded={showAllLayouts}
           onClick={() => setShowAllLayouts((expanded) => !expanded)}
         >
-          {showAllLayouts ? "See less" : "See more"}
+          {showAllLayouts ? "See less" : "See all"}
         </button>
         <label className="range-field">
           <span>

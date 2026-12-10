@@ -70,7 +70,6 @@ function useTemplateFeatureValue(loadTemplate: (template: EditorTemplate, option
     }
   }, [createNewWorkspaceFromCanvas, prepareForImageUpload, setProjectName, loadTemplate])
 
-
   const saveCurrentTemplate = useCallback(async (input: TemplateSaveInput) => {
     const canvas = editor.fabricCanvas
     if (!canvas) throw new Error('The editor canvas is not ready yet.')

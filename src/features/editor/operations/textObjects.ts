@@ -1,9 +1,11 @@
-import { Canvas, IText, Shadow, type FabricObject } from "fabric";
+import { Canvas, IText, Shadow, Textbox, type FabricObject } from "fabric";
 import type { NewTextOptions } from "../model/types";
+import { EDITOR_OBJECT_SERIALIZED_PROPERTIES } from "../model/constants";
 
 export function createTextObject(canvas: Canvas, options: NewTextOptions) {
   const isPositioned = options.position !== undefined;
-  const text = new IText(options.value || "Your text here", {
+  const value = options.value || "Your text here";
+  const textOptions = {
     left: options.position?.left ?? canvas.getWidth() * 0.2,
     top: options.position?.top ?? canvas.getHeight() * 0.35,
     originX: isPositioned ? "center" : "left",
@@ -27,7 +29,10 @@ export function createTextObject(canvas: Canvas, options: NewTextOptions) {
     cornerColor: "#2c7660",
     transparentCorners: false,
     name: "Text",
-  });
+  };
+  const text = options.width === undefined
+    ? new IText(value, textOptions)
+    : new Textbox(value, { ...textOptions, width: options.width });
   canvas.add(text);
   canvas.setActiveObject(text);
   canvas.requestRenderAll();
@@ -36,6 +41,38 @@ export function createTextObject(canvas: Canvas, options: NewTextOptions) {
     text.selectAll();
   }
   return text;
+}
+
+export function wrapExistingText(canvas: Canvas, text: IText) {
+  let replacement: IText;
+  if (text instanceof Textbox) {
+    const naturalWidth = text.calcTextWidth();
+    if (
+      text.get("name") !== "Text" ||
+      text.get("textParentId") ||
+      naturalWidth >= text.width * 0.75
+    ) return text;
+
+    replacement = new IText(text.text, {
+      ...text.toObject([...EDITOR_OBJECT_SERIALIZED_PROPERTIES]),
+      name: text.get("name"),
+    } as ConstructorParameters<typeof IText>[1]);
+  } else {
+    if (text.getScaledWidth() <= canvas.getWidth() * 0.8) return text;
+    const width = (canvas.getWidth() * 0.8) / Math.max(0.01, Math.abs(text.scaleX ?? 1));
+    replacement = new Textbox(text.text, {
+      ...text.toObject([...EDITOR_OBJECT_SERIALIZED_PROPERTIES]),
+      width,
+    } as ConstructorParameters<typeof Textbox>[1]);
+  }
+
+  const index = canvas.getObjects().indexOf(text);
+  canvas.remove(text);
+  canvas.insertAt(index, replacement);
+  canvas.setActiveObject(replacement);
+  replacement.setCoords();
+  canvas.requestRenderAll();
+  return replacement;
 }
 
 export function createTextInsideShape(
@@ -52,6 +89,7 @@ export function createTextInsideShape(
   const center = shape.getCenterPoint();
   const text = createTextObject(canvas, {
     ...options,
+    width: width * 0.84,
     position: {
       left: center.x,
       top: center.y,

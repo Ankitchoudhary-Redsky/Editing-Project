@@ -1,0 +1,1 @@
+export const AUTH_UPLOAD_ENTRY_KEY = "estudio-auth-upload-entry";

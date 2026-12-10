@@ -1,0 +1,36 @@
+name: Deploy to Vercel Production
+
+on:
+  push:
+    branches:
+      - main
+      - preview-updates
+
+concurrency:
+  group: vercel-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Vercel CLI
+        run: npm install -g vercel@latest
+
+      - name: Pull Production Environment Variables
+        run: vercel pull --yes --environment=production
+
+      - name: Build Project
+        run: vercel build --prod
+
+      - name: Deploy to Vercel
+        run: vercel deploy --prebuilt --prod

@@ -31,6 +31,17 @@ export function useTextAnimation({
 
   useEffect(() => {
     if (!canvas) return
+    const wakeAnimationLoop = () => setAnimationVersion((version) => version + 1)
+    canvas.on('object:added', wakeAnimationLoop)
+    canvas.on('object:modified', wakeAnimationLoop)
+    return () => {
+      canvas.off('object:added', wakeAnimationLoop)
+      canvas.off('object:modified', wakeAnimationLoop)
+    }
+  }, [canvas])
+
+  useEffect(() => {
+    if (!canvas) return
     const baseValues = new WeakMap<FabricObject, AnimationBase>()
     let frameId = 0
 

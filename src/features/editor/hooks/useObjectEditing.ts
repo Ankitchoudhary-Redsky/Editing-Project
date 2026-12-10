@@ -91,7 +91,7 @@ export function useObjectEditing({
     const canvas = canvasRef.current;
     if (!canvas) return;
     createTextObject(canvas, {
-      value: design?.value ?? textValue,
+      value: design?.value ?? "Your text here",
       fontFamily: design?.fontFamily ?? fontFamily,
       fontSize: design?.fontSize ?? fontSize,
       color: design?.color ?? textColor,
@@ -153,7 +153,7 @@ export function useObjectEditing({
     setActiveTool('shapes')
   };
 
-  const updateText = (property: TextProperty, value: string | number) => {
+  const updateText = (property: TextProperty, value: string | number | boolean) => {
     const active = canvasRef.current?.getActiveObject();
     if (!(active instanceof IText)) return;
     if (property === "shadow") {
@@ -175,6 +175,9 @@ export function useObjectEditing({
       );
     } else {
       active.set(property, value);
+    }
+    if (property === "text" || property === "fontFamily" || property === "fontWeight" || property === "fontStyle") {
+      active.initDimensions();
     }
     active.setCoords();
     canvasRef.current?.requestRenderAll();

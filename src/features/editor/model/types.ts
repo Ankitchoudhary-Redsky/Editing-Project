@@ -27,6 +27,7 @@ export type EditorMode = "image" | "video";
 export type EditorTool =
   | "upload"
   | 'library' | 'templates' | "select"
+  | "elements-home"
   | "crop"
   | "resize"
   | "text"
@@ -37,6 +38,8 @@ export type EditorTool =
   | "filters"
   | "background"
   | "draw-remove"
+  | "pencil"
+  | "table"
   | "stickers"
   | "layers"
   | "shadows"
@@ -199,6 +202,7 @@ export type FilterSettings = { id: FilterId; intensity: number };
 export type Dimensions = { width: number; height: number };
 export type AddedEditorPage = {
   id: number
+  documentId?: string
   imageUrl?: string
   fileName?: string
   width?: number
@@ -217,7 +221,9 @@ export type PersistedEditorPages = {
 }
 export type AddedPageActions = {
   replace: (pageId: number) => void
-  delete: (pageId: number) => void
+  delete: (pageId: number) => void | Promise<void>
+  select: (pageId: number | null) => Promise<void>
+  createBlank: (width: number, height: number, name: string) => Promise<boolean>
 }
 export type TextProperty =
   | "text"
@@ -228,6 +234,8 @@ export type TextProperty =
   | "opacity"
   | "fontWeight"
   | "fontStyle"
+  | "underline"
+  | "linethrough"
   | "textAlign"
   | "stroke"
   | "strokeWidth"
@@ -387,11 +395,15 @@ export interface EditorContextValue {
     deleteFirstPage: () => Promise<boolean>
     replace: (pageId: number) => void
     delete: (pageId: number) => void
-    select: (pageId: number | null) => Promise<void>
+    select: (pageId: number | null, saveCurrent?: boolean) => Promise<boolean>
+    activate: (pageId: number | null) => Promise<void>
     getSnapshot: (pageId: number | null) => string | undefined
+    createBlankPage: (width: number, height: number, name: string) => Promise<boolean>
     registerActions: (actions: AddedPageActions | null) => void
     order: Array<number|null>
     reorder: (fromId: number | null , toId: number | null) => void
+    moveAfter: (pageId: number, afterPageId: number | null) => void
+    setOrder: (order: Array<number | null>) => void
   }
 
   history: {
@@ -416,6 +428,7 @@ export interface EditorContextValue {
       file?: File,
       onProgress?: (progress: number) => void,
       options?: { replaceExisting?: boolean },
+      documentId?: string,
     ) => Promise<string | null>;
     addSignatureImage: (file: File) => Promise<void>;
     setDraggingFile: Dispatch<SetStateAction<boolean>>;
@@ -497,7 +510,7 @@ export interface EditorContextValue {
     shadow: string;
     setShadow: Dispatch<SetStateAction<string>>;
     add: (design?: TextDesignOptions) => void;
-    update: (property: TextProperty, value: string | number) => void;
+    update: (property: TextProperty, value: string | number | boolean) => void;
     updateSignatureStyle: (
       fontFamily: string,
       fontStyle: string,
@@ -576,6 +589,7 @@ export interface EditorContextValue {
     ) => void;
     beginPreview: () => void
     finishPreview: (brightness: number, contrast: number, saturation: number) => void
+    applyAdvanced: (key: "temperature" | "tint" | "blur" | "highlights" | "shadows", value: number) => void
     reset: () => void;
   };
 
@@ -834,6 +848,7 @@ export type NewTextOptions = {
   fontStyle?: string;
   backgroundColor?: string;
   textAlign?: "left" | "center" | "right";
+  width?: number;
   position?: { left: number; top: number };
   startEditing?: boolean;
 };
@@ -1168,7 +1183,7 @@ export type UseImageUploadOptions = {
   markUserInteractionBeforeDraftLoad: () => void;
   beforeAddImage?: () => Promise<void>;
   beforeReplaceCanvas?: () => Promise<void>;
-  onUploadedImage?: (file: File) => Promise<void>;
+  onUploadedImage?: (file: File, documentId?: string) => Promise<void>;
 };
 
 export type UseMagicImageRemovalOptions = {

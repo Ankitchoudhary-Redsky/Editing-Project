@@ -4,7 +4,9 @@ import {
   CANVAS_STORAGE_BUCKET,
   getCanvasAssetUrl,
   uploadOriginalImage,
+  replaceOriginalImage,
 } from "./canvasStorageService";
+import { collectPageStoragePaths } from "./canvasStoragePaths";
 import { getSupabaseClient } from "./supabaseClient";
 import type { PersistedEditorPages } from "../model/types";
 
@@ -29,15 +31,113 @@ export type CanvasDocumentSaveResult = Pick<
 export type CanvasLibraryItem = Pick<
   CanvasDocument,
   "id" | "name" | "storage_path" | "storage_bucket" | "updated_at"
-> & {
-  workspace_id?: string;
-  created_at?: string;
+> & { workspace_id?: string; imageUrl: string; created_at?: string; pagePreviews?: string[]; pageDocumentIds?: string[]; pageCount?: number; storageOnly?: boolean };
+
+export type CanvasWorkspaceLibraryItem = {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  firstPageDocumentId: string;
   imageUrl: string;
+  firstPageName: string;
+  pageOrder: string[];
+  storage_path?: string;
   pagePreviews?: string[];
   pageDocumentIds?: string[];
-  pageCount?: number;
+  storage_bucket?: string;
   storageOnly?: boolean;
+  pages: Array<{
+    id: string;
+    name: string;
+    imageUrl: string;
+  }>;
+   ownerUserId: string | null;
+  isSharedWithMe: boolean;
 };
+
+type CanvasWorkspaceRow = {
+  id: string;
+  name: string;
+  owner_user_id: string | null;
+  created_at: string;
+  updated_at: string;
+  page_order: unknown;
+};
+
+type CanvasWorkspaceDocumentRow = Pick<
+  CanvasDocument,
+  "id" | "workspace_id" | "name" | "storage_path" | "storage_bucket" | "created_at" | "updated_at" | "document"
+>;
+
+async function mapCanvasWorkspaceRows(
+  workspaces: CanvasWorkspaceRow[],
+  documents: CanvasWorkspaceDocumentRow[],
+   currentUserId: string,
+): Promise<CanvasWorkspaceLibraryItem[]> {
+  const documentsByWorkspace = new Map<string, CanvasWorkspaceDocumentRow[]>();
+  for (const document of documents) {
+    const workspaceDocuments = documentsByWorkspace.get(document.workspace_id) ?? [];
+    workspaceDocuments.push(document);
+    documentsByWorkspace.set(document.workspace_id, workspaceDocuments);
+  }
+
+  const mappedWorkspaces = await Promise.all(workspaces.map(async (workspace) => {
+    const workspaceDocuments = documentsByWorkspace.get(workspace.id) ?? [];
+    if (!workspaceDocuments.length) return null;
+    const firstPage = workspaceDocuments[0];
+    const pagePreviews = await Promise.all(workspaceDocuments.map(async (document) => {
+      const scenePreview = await getScenePreviewUrl(document);
+      return {
+        document,
+        imageUrl: scenePreview || (document.storage_path
+          ? `${getCanvasAssetUrl(document.storage_path, document.storage_bucket)}?v=${encodeURIComponent(document.updated_at)}`
+          : ""),
+      };
+    }));
+    const firstPagePreview = pagePreviews.find((page) => page.document.id === firstPage.id);
+    const latestDocumentUpdate = workspaceDocuments.reduce(
+      (latest, document) => document.updated_at > latest ? document.updated_at : latest,
+      workspace.updated_at,
+    );
+    return {
+      id: workspace.id,
+      name: workspace.name,
+       ownerUserId: workspace.owner_user_id,
+      isSharedWithMe: Boolean(
+        workspace.owner_user_id && workspace.owner_user_id !== currentUserId,
+      ),
+      created_at: workspace.created_at,
+      updated_at: latestDocumentUpdate,
+      firstPageDocumentId: firstPage?.id ?? "",
+      firstPageName: firstPage?.name ?? "First page",
+      pageOrder: Array.isArray(workspace.page_order)
+        ? workspace.page_order.filter((id): id is string => typeof id === "string")
+        : workspaceDocuments.map((document) => document.id),
+      imageUrl: firstPagePreview?.imageUrl ?? "",
+      pages: pagePreviews.map(({ document, imageUrl }) => ({
+        id: document.id,
+        name: document.name,
+        imageUrl,
+      })),
+    };
+  }));
+  return mappedWorkspaces
+    .filter((workspace): workspace is CanvasWorkspaceLibraryItem => workspace !== null)
+    .sort((left, right) => right.updated_at.localeCompare(left.updated_at));
+}
+
+function mapCanvasLibraryRows(
+  documents: Array<Pick<CanvasDocument, "id" | "workspace_id" | "name" | "storage_path" | "storage_bucket" | "updated_at">>,
+): CanvasLibraryItem[] {
+  return [...documents]
+    .sort((left, right) => right.updated_at.localeCompare(left.updated_at))
+    .slice(0, 10)
+    .map((document) => ({
+      ...document,
+      imageUrl: getCanvasAssetUrl(document.storage_path, document.storage_bucket),
+    }));
+}
 
 export type CanvasDocumentState = {
   width: number;
@@ -47,6 +147,16 @@ export type CanvasDocumentState = {
   tombstones: Array<{ objectId: string; timestamp: string; clientId: string }>;
   pages?: PersistedEditorPages;
 };
+
+const STORAGE_LIBRARY_CACHE_MS = 15_000;
+let storageLibraryCache: { loadedAt: number; items: CanvasLibraryItem[] } | null = null;
+let storageLibraryRequest: Promise<CanvasLibraryItem[]> | null = null;
+let storageLibraryCacheVersion = 0;
+
+function invalidateStorageLibraryCache() {
+  storageLibraryCacheVersion += 1;
+  storageLibraryCache = null;
+}
 
 export type NewCanvasDocument = {
   id: string;
@@ -60,7 +170,7 @@ export type NewCanvasDocument = {
   originalImageIsModified: boolean;
 };
 
-async function getScenePreviewUrl(documentRecord: CanvasDocument) {
+async function getScenePreviewUrl(documentRecord: Pick<CanvasDocument, "document" | "storage_path" | "storage_bucket">) {
   const storedScene = documentRecord.document?.scene as Record<string, unknown> | undefined;
   const nestedScene = storedScene?.scene;
   const scene = Array.isArray(storedScene?.objects)
@@ -161,8 +271,8 @@ export async function assertCanvasDocumentsAvailable() {
 export async function createCanvasDocument(input: NewCanvasDocument) {
   const id = input.id;
   const asset = await uploadOriginalImage(id, input.file);
-  console.log("createCanvasDocument asset:", asset);
-  const imageUrl = getCanvasAssetUrl(asset.storagePath, asset.storageBucket);
+  invalidateStorageLibraryCache();
+  const imageUrl = `${getCanvasAssetUrl(asset.storagePath, asset.storageBucket)}?v=${Date.now()}`;
   const scene = structuredClone(input.scene);
   const sceneObjects = scene.objects;
   const supabase = getSupabaseClient();
@@ -215,6 +325,80 @@ export async function createCanvasDocument(input: NewCanvasDocument) {
   return data as CanvasDocument;
 }
 
+export async function replaceCanvasDocument(input: NewCanvasDocument) {
+  const supabase = getSupabaseClient();
+  const { data: current, error: currentError } = await supabase
+    .from("canvas_documents")
+    .select("*")
+    .eq("id", input.id)
+    .single();
+  if (currentError) throw currentError;
+
+  const document = current as CanvasDocument;
+  const storageBucket = document.storage_bucket || CANVAS_STORAGE_BUCKET;
+  const asset = document.storage_path
+    ? { storagePath: document.storage_path, storageBucket }
+    : await uploadOriginalImage(input.id, input.file);
+  if (document.storage_path) {
+    await replaceOriginalImage(asset.storagePath, storageBucket, input.file);
+    if (storageBucket === CANVAS_STORAGE_BUCKET) invalidateStorageLibraryCache();
+  }
+
+  const imageUrl = `${getCanvasAssetUrl(asset.storagePath, asset.storageBucket)}?v=${Date.now()}`;
+  const scene = structuredClone(input.scene);
+  const sceneObjects = scene.objects;
+  if (Array.isArray(sceneObjects)) {
+    for (const sceneObject of sceneObjects) {
+      if (!sceneObject || typeof sceneObject !== "object") continue;
+      const object = sceneObject as Record<string, unknown>;
+      if (
+        object.collabId === input.originalImageObjectId &&
+        !input.originalImageIsModified
+      ) {
+        object.src = imageUrl;
+        object.crossOrigin = "anonymous";
+      }
+    }
+  }
+  const nextDocument: CanvasDocumentState = {
+    width: input.width,
+    height: input.height,
+    scene,
+    originalImageObjectId: input.originalImageObjectId,
+    tombstones: [],
+  };
+  let latestDocument = document;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const { data, error } = await supabase
+      .from("canvas_documents")
+      .update({
+        name: input.name,
+        storage_path: asset.storagePath,
+        storage_bucket: asset.storageBucket,
+        document: nextDocument as unknown as Json,
+        version: latestDocument.version + 1,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", input.id)
+      .eq("version", latestDocument.version)
+      .select("*")
+      .maybeSingle();
+
+    if (error) throw error;
+    if (data) return data as CanvasDocument;
+
+    const { data: refreshed, error: refreshError } = await supabase
+      .from("canvas_documents")
+      .select("*")
+      .eq("id", input.id)
+      .single();
+    if (refreshError) throw refreshError;
+    latestDocument = refreshed as CanvasDocument;
+  }
+
+  throw new Error("This page changed repeatedly while its image was replaced. Retry the upload.");
+}
+
 export async function createBlankCanvasDocument(input: {
   id: string;
   workspaceId?: string;
@@ -258,7 +442,6 @@ export async function createBlankCanvasDocument(input: {
   return data as CanvasDocument;
 }
 
-
 export async function openCanvasDocument(documentId: string) {
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
@@ -273,18 +456,84 @@ export async function openCanvasDocument(documentId: string) {
   const document = data as CanvasDocument;
   return {
     document,
-    imageUrl: getCanvasAssetUrl(
-      document.storage_path,
-      document.storage_bucket || CANVAS_STORAGE_BUCKET,
-    ),
+    imageUrl: document.storage_path
+      ? `${getCanvasAssetUrl(
+          document.storage_path,
+          document.storage_bucket || CANVAS_STORAGE_BUCKET,
+        )}?v=${encodeURIComponent(document.updated_at)}`
+      : "",
   };
+}
+export type CanvasWorkspaceShare = {
+  workspace_id: string;
+  email: string;
+  created_at: string;
+};
+
+export async function getCanvasWorkspaceName(workspaceId: string) {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from("canvas_workspaces")
+    .select("name")
+    .eq("id", workspaceId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.name ?? "";
+}
+
+export async function listCanvasWorkspaceShares(workspaceId: string) {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from("canvas_workspace_shares")
+    .select("workspace_id,email,created_at")
+    .eq("workspace_id", workspaceId)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as CanvasWorkspaceShare[];
+}
+
+export async function shareCanvasWorkspace(workspaceId: string, email: string) {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc("share_canvas_workspace_by_email", {
+    p_workspace_id: workspaceId,
+    p_email: email.trim(),
+  });
+  if (error) throw error;
+  return data as string;
+}
+
+export async function unshareCanvasWorkspace(workspaceId: string, email: string) {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from("canvas_workspace_shares")
+    .delete()
+    .eq("workspace_id", workspaceId)
+    .eq("email", email);
+  if (error) throw error;
+}
+export async function renameCanvasWorkspace(workspaceId: string, name: string) {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from("canvas_workspaces")
+    .update({ name, updated_at: new Date().toISOString() })
+    .eq("id", workspaceId);
+  if (error) throw error;
+}
+
+export async function saveCanvasWorkspacePageOrder(workspaceId: string, pageOrder: string[]) {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from("canvas_workspaces")
+    .update({ page_order: pageOrder, updated_at: new Date().toISOString() })
+    .eq("id", workspaceId);
+  if (error) throw error;
 }
 
 export async function listCanvasDocuments(): Promise<CanvasLibraryItem[]> {
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from("canvas_documents")
-    .select("id,workspace_id,name,storage_path,storage_bucket,created_at,updated_at,document")
+    .select("id,workspace_id,name,storage_path,storage_bucket,updated_at")
     .order("updated_at", { ascending: false })
     .limit(100);
   console.log("listCanvasDocuments count:", data?.length ?? 0);
@@ -318,12 +567,77 @@ export async function listCanvasDocuments(): Promise<CanvasLibraryItem[]> {
     };
   }));
 
-  return groupCanvasDocumentsByWorkspace(documents);
+  return documents;
 }
+
+export async function listCanvasLibrarySnapshot(): Promise<{
+  items: CanvasLibraryItem[];
+  workspaces: CanvasWorkspaceLibraryItem[];
+}> {
+  const supabase = getSupabaseClient();
+  const [{ data: userData }, { data: workspaces, error: workspacesError }, { data: documents, error: documentsError }] =    await Promise.all([
+    
+       supabase.auth.getUser(),
+       supabase
+        .from("canvas_workspaces")
+        .select("id,name,owner_user_id,created_at,updated_at,page_order")
+        .order("updated_at", { ascending: false }),
+      supabase
+        .from("canvas_documents")
+        .select("id,workspace_id,name,storage_path,storage_bucket,created_at,updated_at,document")
+        .order("created_at", { ascending: true }),
+    ]);
+
+  if (workspacesError) throw workspacesError;
+  if (documentsError) throw documentsError;
+
+  const documentRows = documents ?? [];
+  return {
+    items: mapCanvasLibraryRows(documentRows),
+    workspaces: await mapCanvasWorkspaceRows(
+      workspaces ?? [],
+      documentRows,
+      userData.user?.id ?? "",
+    ),
+  };
+}
+
+export async function listCanvasWorkspaces(): Promise<CanvasWorkspaceLibraryItem[]> {
+  const supabase = getSupabaseClient();
+  const [{ data: userData }, { data: workspaces, error: workspacesError }, { data: documents, error: documentsError }] = await Promise.all([
+      supabase.auth.getUser(),
+      supabase
+        .from("canvas_workspaces")
+        .select("id,name,owner_user_id,created_at,updated_at,page_order")
+        .order("updated_at", { ascending: false }),
+      supabase
+        .from("canvas_documents")
+        .select("id,workspace_id,name,storage_path,storage_bucket,created_at,updated_at,document")
+        .order("created_at", { ascending: true }),
+    ]);
+
+  if (workspacesError) throw workspacesError;
+  if (documentsError) throw documentsError;
+
+ return await mapCanvasWorkspaceRows(
+    workspaces ?? [],
+    documents ?? [],
+    userData.user?.id ?? "",
+  );}
 
 export async function listOriginalImagesFromStorage(): Promise<
   CanvasLibraryItem[]
 > {
+  if (
+    storageLibraryCache &&
+    Date.now() - storageLibraryCache.loadedAt < STORAGE_LIBRARY_CACHE_MS
+  ) {
+    return storageLibraryCache.items;
+  }
+  if (storageLibraryRequest) return storageLibraryRequest;
+
+  const cacheVersion = storageLibraryCacheVersion;
+  const request = (async () => {
   const supabase = getSupabaseClient();
   const storage = supabase.storage.from(CANVAS_STORAGE_BUCKET);
   const { data: folders, error: foldersError } = await storage.list("", {
@@ -359,66 +673,19 @@ export async function listOriginalImagesFromStorage(): Promise<
     }),
   );
 
-  return originalLists
+  const items = originalLists
     .flat()
-    .sort((left: any, right: any) => right.updated_at.localeCompare(left.updated_at));
-}
-
-async function listCanvasStoragePaths(bucket: string, directory: string): Promise<string[]> {
-  const storage = getSupabaseClient().storage.from(bucket);
-  const { data, error } = await storage.list(directory, { limit: 1000 });
-  if (error) throw error;
-
-  const nestedPaths = await Promise.all((data ?? []).map(async (entry) => {
-    const path = `${directory}/${entry.name}`;
-    return entry.id ? [path] : listCanvasStoragePaths(bucket, path);
-  }));
-  return nestedPaths.flat();
-}
-
-export async function deleteCanvasDocument(documentId: string, storageOnly = false) {
-  const supabase = getSupabaseClient();
-  let document: { workspace_id: string; storage_bucket: string } | null = null;
-
-  if (!storageOnly) {
-    const { data, error } = await supabase
-      .from("canvas_documents")
-      .select("workspace_id,storage_bucket")
-      .eq("id", documentId)
-      .maybeSingle();
-    if (error) throw error;
-    document = data;
+    .sort((left, right) => right.updated_at.localeCompare(left.updated_at));
+  if (cacheVersion === storageLibraryCacheVersion) {
+    storageLibraryCache = { loadedAt: Date.now(), items };
   }
-
-  const bucket = document?.storage_bucket || CANVAS_STORAGE_BUCKET;
-  const storagePaths = await listCanvasStoragePaths(bucket, documentId);
-  for (let index = 0; index < storagePaths.length; index += 100) {
-    const { error } = await supabase.storage
-      .from(bucket)
-      .remove(storagePaths.slice(index, index + 100));
-    if (error) throw error;
-  }
-
-  if (!document) return;
-
-  const { error: deleteError } = await supabase
-    .from("canvas_documents")
-    .delete()
-    .eq("id", documentId);
-  if (deleteError) throw deleteError;
-
-  const { count, error: countError } = await supabase
-    .from("canvas_documents")
-    .select("id", { count: "exact", head: true })
-    .eq("workspace_id", document.workspace_id);
-  if (countError) throw countError;
-
-  if (count === 0) {
-    const { error: workspaceError } = await supabase
-      .from("canvas_workspaces")
-      .delete()
-      .eq("id", document.workspace_id);
-    if (workspaceError) throw workspaceError;
+  return items;
+  })();
+  storageLibraryRequest = request;
+  try {
+    return await request;
+  } finally {
+    if (storageLibraryRequest === request) storageLibraryRequest = null;
   }
 }
 
@@ -443,17 +710,90 @@ export async function saveCanvasDocument(
   return row as unknown as CanvasDocumentSaveResult;
 }
 
-export async function renameCanvasWorkspace(workspaceId: string, name: string) {
+export async function deleteCanvasDocument(
+  documentId: string | undefined,
+  fallbackSources: string[] = [],
+  onDeleted?: () => void,
+) {
   const supabase = getSupabaseClient();
-  const { error: documentsError } = await supabase
+  let document: {
+    id: string;
+    storage_path: string;
+    storage_bucket: string;
+    document: CanvasDocumentState;
+  } | null = null;
+  if (documentId) {
+    const { data, error } = await supabase
+      .from("canvas_documents")
+      .select("id,storage_path,storage_bucket,document")
+      .eq("id", documentId)
+      .maybeSingle();
+    if (error) throw error;
+    document = data;
+  }
+
+  const bucketName = document?.storage_bucket || CANVAS_STORAGE_BUCKET;
+  const bucket = supabase.storage.from(bucketName);
+  const scene = (document?.document as CanvasDocumentState | undefined)?.scene;
+  const objects = scene?.objects;
+  const sceneSources = Array.isArray(objects)
+    ? objects.flatMap((value) => {
+        if (!value || typeof value !== "object") return [];
+        const source = (value as Record<string, unknown>).src;
+        return typeof source === "string" ? [source] : [];
+      })
+    : [];
+  if (document && documentId) {
+    const { error: deleteError } = await supabase
+      .from("canvas_documents")
+      .delete()
+      .eq("id", documentId);
+    if (deleteError) throw deleteError;
+  }
+
+  const deleted = Boolean(document) || Boolean(documentId) || fallbackSources.length > 0;
+  if (deleted) onDeleted?.();
+
+  let storageCleanupError: string | undefined;
+  try {
+    const storagePaths = await collectPageStoragePaths(
+      documentId,
+      bucketName,
+      document?.storage_path,
+      [...sceneSources, ...fallbackSources],
+      async (path, offset) => {
+        const { data, error } = await bucket.list(path, { limit: 1000, offset });
+        return { data, error };
+      },
+    );
+
+    if (storagePaths.length) {
+      const { error } = await bucket.remove(storagePaths);
+      if (error) storageCleanupError = error.message;
+      else if (bucketName === CANVAS_STORAGE_BUCKET) invalidateStorageLibraryCache();
+    }
+  } catch (error) {
+    storageCleanupError = error instanceof Error ? error.message : "Storage cleanup failed.";
+  }
+
+  return { deleted, storageCleanupError };
+}
+
+export async function deleteCanvasWorkspace(workspaceId: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { data: documents, error: documentsError } = await supabase
     .from("canvas_documents")
-    .update({ name })
+    .select("id")
     .eq("workspace_id", workspaceId);
   if (documentsError) throw documentsError;
 
+  for (const document of documents ?? []) {
+    await deleteCanvasDocument(document.id);
+  }
+
   const { error: workspaceError } = await supabase
     .from("canvas_workspaces")
-    .update({ name, updated_at: new Date().toISOString() })
+    .delete()
     .eq("id", workspaceId);
   if (workspaceError) throw workspaceError;
 }
