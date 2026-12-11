@@ -1069,7 +1069,7 @@ button.see-more-button:hover,
     opacity: 1;
     transform: translateX(0);
   }
-}
+} 
 .panel-heading {
   justify-content: space-between;
   padding: 5px 18px 5px;
