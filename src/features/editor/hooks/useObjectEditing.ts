@@ -90,10 +90,11 @@ export function useObjectEditing({
   const createText = (design?: TextDesignOptions) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const requestedFontSize = design?.fontSize ?? fontSize;
     createTextObject(canvas, {
       value: design?.value ?? "Your text here",
       fontFamily: design?.fontFamily ?? fontFamily,
-      fontSize: design?.fontSize ?? fontSize,
+      fontSize: Math.max(12, Math.min(requestedFontSize, canvas.getWidth() * 0.1)),
       color: design?.color ?? textColor,
       opacity: design?.opacity ?? textOpacity,
       outline: design?.outline ?? textOutline,

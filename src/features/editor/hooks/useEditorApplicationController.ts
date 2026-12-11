@@ -128,7 +128,7 @@ export function useEditorApplicationController({
       ui.setNotice('Template loaded successfully.')
 
       settings.setProjectName(template.name)
-      settings.setActiveTool('draw-remove')
+      settings.setActiveTool('templates')
       settings.setZoom(1)
       syncObjects()
       resizeDisplay()

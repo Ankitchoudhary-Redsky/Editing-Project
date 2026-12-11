@@ -84,6 +84,7 @@
   .tool-rail { order: 2; flex: 0 0 59px; flex-direction: row; justify-content: flex-start; gap: 2px; padding: 4px 7px; overflow-x: auto; border-top: 1px solid var(--line); border-right: 0; }
   .rail-tool { width: 52px; height: 50px; flex: 0 0 52px; }
   .rail-spacer { display: none; }
+  .rail-logout { margin-left: auto; }
   .tool-panel { position: absolute; z-index: 5; bottom: 59px; left: 0; width: min(350px, 100%); max-height: min(68vh, 560px); border-top: 1px solid var(--line); border-right: 1px solid var(--line); border-radius: 0 9px 0 0; box-shadow: 8px -8px 24px #30423718; }
   .panel-heading { padding: 14px 15px 12px; }
   .panel-content { gap: 13px; padding: 13px 15px 18px; }
@@ -158,6 +159,9 @@
   }
   .rail-spacer {
     display: none;
+  }
+  .rail-logout {
+    margin-left: auto;
   }
   .tool-panel {
     position: absolute;
@@ -405,6 +409,7 @@
   }
   .floating-object-toolbar.selected-text-format-toolbar {
     max-width: calc(100vw - 8px);
+    overflow: visible;
   }
   .floating-object-toolbar::-webkit-scrollbar {
     display: none;

@@ -48,9 +48,10 @@ export function createTextObject(canvas: Canvas, options: NewTextOptions) {
     transparentCorners: false,
     name: "Text",
   };
-  const text = options.width === undefined
-    ? new IText(value, textOptions)
-    : new Textbox(value, { ...textOptions, width: options.width });
+  const text = new Textbox(value, {
+    ...textOptions,
+    width: options.width ?? canvas.getWidth() * 0.8,
+  });
   canvas.add(text);
   canvas.setActiveObject(text);
   canvas.requestRenderAll();
@@ -63,18 +64,7 @@ export function createTextObject(canvas: Canvas, options: NewTextOptions) {
 
 export function wrapExistingText(canvas: Canvas, text: IText) {
   if (text instanceof Textbox) {
-    const naturalWidth = text.calcTextWidth();
-    if (
-      text.get("name") !== "Text" ||
-      text.get("textParentId") ||
-      naturalWidth >= text.width * 0.75
-    ) return text;
-
-    const replacement = new IText(text.text, {
-      ...getTextObjectOptions(text),
-    } as ConstructorParameters<typeof IText>[1]);
-    replaceTextObject(canvas, text, replacement);
-    return replacement;
+    return text;
   } else {
     if (text.getScaledWidth() <= canvas.getWidth() * 0.8) return text;
     const width = (canvas.getWidth() * 0.8) / Math.max(0.01, Math.abs(text.scaleX ?? 1));

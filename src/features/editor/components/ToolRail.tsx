@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useEditor } from "../EditorContext";
 import { sidebarCategories } from "../model/sidebarCategories";
 import type { SidebarCategoryId } from "../model/sidebarCategories";
-import { Layers3 } from "lucide-react";
+import { Layers3, LogOut } from "lucide-react";
+import { useAuth } from "../../auth/authContext";
 
 type ToolRailProps = {
   activeCategory: SidebarCategoryId | null;
@@ -11,6 +12,19 @@ type ToolRailProps = {
 
 export function ToolRail({ activeCategory, setActiveCategory }: ToolRailProps) {
   const { tools, editorMode } = useEditor();
+  const { signOut } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    try {
+      await signOut();
+    } catch (error) {
+      tools.setNotice(error instanceof Error ? error.message : "Could not sign out.");
+      setSigningOut(false);
+    }
+  };
+
   return (
     <nav className="tool-rail" aria-label="Design categories">
       {sidebarCategories.filter(({ id }) => id !== "apps").map(({ id, label, icon: Icon, tools: categoryTools }) => (
@@ -39,6 +53,18 @@ export function ToolRail({ activeCategory, setActiveCategory }: ToolRailProps) {
           <span>{label}</span>
         </button>
       ))}
+      <span className="rail-spacer" />
+      <button
+        type="button"
+        className="rail-tool rail-logout"
+        onClick={() => void handleSignOut()}
+        disabled={signingOut}
+        title="Logout"
+        aria-label="Logout"
+      >
+        <LogOut size={19} strokeWidth={1.8} />
+        <span>{signingOut ? "Logging out" : "Logout"}</span>
+      </button>
     </nav>
   );
 }

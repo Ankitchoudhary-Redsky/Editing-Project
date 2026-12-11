@@ -47,10 +47,7 @@ import {
 } from "./canvasRealtimeService";
 import { getGuestClientId, getSocketClient } from "./socketClient";
 import { isSupabaseConfigured } from "./supabaseClient";
-import {
-  EDITOR_OBJECT_SERIALIZED_PROPERTIES,
-  hasCanvasDocument,
-} from "../model/constants";
+import { EDITOR_OBJECT_SERIALIZED_PROPERTIES } from "../model/constants";
 import type { PersistedEditorPages } from "../model/types";
 
 type SaveStatus = "local" | "saved" | "saving" | "unsaved" | "error";
@@ -724,7 +721,7 @@ export function useCanvasCollaboration({
         setDimensions({ width: state.width, height: state.height });
         resizeDisplay();
         imageObjectRef.current = originalImage ?? null;
-        setHasDocument(hasCanvasDocument(canvas));
+        setHasDocument(true);
         setHasImage(Boolean(originalImage));
         try {
           setImageThumbnail(

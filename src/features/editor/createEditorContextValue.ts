@@ -41,7 +41,7 @@ export function createEditorContextValue({
     collaboration,
     canvas: {
       dimensions: ui.dimensions,
-      hasDocument: ui.hasDocument || pages.activeId !== null,
+      hasDocument: ui.hasDocument || pages.activeId !== null || Boolean(collaboration.documentId),
       hasImage: ui.hasImage,
       hasDeletedPageOneImage: false,
       imageThumbnail: ui.imageThumbnail,

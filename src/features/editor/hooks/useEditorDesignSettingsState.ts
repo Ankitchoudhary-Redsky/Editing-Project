@@ -4,7 +4,7 @@ import type { DrawingMode, FilterId, LineStyle, ShapeKind, ShapeToolMode, ThreeD
 export function useEditorDesignSettingsState() {
   const [textValue, setTextValue] = useState('Your text here')
   const [fontFamily, setFontFamily] = useState('Georgia')
-  const [fontSize, setFontSize] = useState(72)
+  const [fontSize, setFontSize] = useState(160)
   const [textColor, setTextColor] = useState('#273a32')
   const [textBackground, setTextBackground] = useState('#ffffff')
   const [textOpacity, setTextOpacity] = useState(100)

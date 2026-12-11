@@ -431,7 +431,6 @@ export function EditorWorkspace({
     const documentId = await pending
     if (documentId) {
       setAddedPages((pages) => attachPageDocumentId(pages, pageId, documentId))
-      pageDocumentPromisesRef.current.delete(pageId)
     }
     return documentId
   }, [addedPages, collaboration.enabled, createPageDocument, setAddedPages, tools])
@@ -457,15 +456,16 @@ export function EditorWorkspace({
   }, [refreshDocument, setAddedPages])
 
   const openWorkspaceDocument = useCallback(async (documentId: string, workspaceId?: string) => {
-    await openCollaborationDocument(documentId)
-    rootPageDocumentIdRef.current = documentId
-    setRootPageDocumentId(documentId)
     const workspace = safeWorkspaceItems.find((item) => item.id === workspaceId) ??
       safeWorkspaceItems.find((item) => item.firstPageDocumentId === documentId)
+    const rootDocumentId = workspace?.firstPageDocumentId ?? documentId
+    await openCollaborationDocument(rootDocumentId)
+    rootPageDocumentIdRef.current = rootDocumentId
+    setRootPageDocumentId(rootDocumentId)
     if (!workspace) return
 
     const nextPages = workspace.pages
-      .filter((page) => page.id !== documentId)
+      .filter((page) => page.id !== rootDocumentId)
       .map((page, index) => ({
         id: index + 2,
         documentId: page.id,
@@ -474,8 +474,10 @@ export function EditorWorkspace({
         width: DEFAULT_PAGE_WIDTH,
         height: DEFAULT_PAGE_HEIGHT,
       }))
+    const selectedPageId = nextPages.find((page) => page.documentId === documentId)?.id ?? null
+    pendingPageSelectRef.current = selectedPageId
     setAddedPages(nextPages)
-    setPageOrder(mapDocumentOrderToPageIds(workspace.pageOrder, documentId, nextPages))
+    setPageOrder(mapDocumentOrderToPageIds(workspace.pageOrder, rootDocumentId, nextPages))
     setActivePageId(null)
     lastWorkspaceOrderRef.current = JSON.stringify(workspace.pageOrder)
     for (const page of nextPages) {
@@ -917,12 +919,14 @@ export function EditorWorkspace({
   const currentRotationSide = rotationHandlePlacement?.selected === canvas.selected
     ? rotationHandlePlacement.side
     : 'bottom'
+  const toolbarScale = Math.max(0.001, canvas.fitScale * canvas.zoom)
+  const rotationHandleOffset = 26 / toolbarScale
   const selectedRotationHandle = canvas.selected ? (() => {
     const selected = canvas.selected!
     const center = selected.getCenterPoint()
     const angle = ((selected.angle ?? 0) * Math.PI) / 180
-    const halfWidth = selected.getScaledWidth() / 2 + 40
-    const halfHeight = selected.getScaledHeight() / 2 + 40
+    const halfWidth = selected.getScaledWidth() / 2 + rotationHandleOffset
+    const halfHeight = selected.getScaledHeight() / 2 + rotationHandleOffset
     const sine = Math.sin(angle)
     const cosine = Math.cos(angle)
     const offsets: Record<RotationHandleSide, { x: number; y: number }> = {
@@ -937,7 +941,6 @@ export function EditorWorkspace({
       top: center.y + offset.y,
     }
   })() : null
-  const toolbarScale = Math.max(0.001, canvas.fitScale * canvas.zoom)
   const [selectionTransformVersion, setSelectionTransformVersion] = useState(0)
   const resizeRenderFrameRef = useRef<number | null>(null)
 
@@ -959,7 +962,7 @@ export function EditorWorkspace({
       const visibleWidth = Math.max(0, visibleRight - visibleLeft)
       if (!visibleWidth) return
 
-      toolbar.style.maxWidth = `${visibleWidth * toolbarScale}px`
+      toolbar.style.maxWidth = `${visibleWidth}px`
       const toolbarBounds = toolbar.getBoundingClientRect()
       if (!toolbarBounds.width || !toolbarBounds.height) return
 
@@ -967,7 +970,9 @@ export function EditorWorkspace({
         visibleLeft + toolbarBounds.width / 2,
         Math.min(surfaceBounds.left + surfaceBounds.width / 2, visibleRight - toolbarBounds.width / 2),
       )
-      const targetTop = Math.max(stageBounds.top + 8, surfaceBounds.top - toolbarBounds.height - 8)
+      const targetTop = surfaceBounds.width < 320 && surfaceBounds.height < 320
+        ? stageBounds.top + 8
+        : Math.max(stageBounds.top + 8, surfaceBounds.top - toolbarBounds.height - 8)
       toolbar.style.left = `${(centerX - surfaceBounds.left) / scaleX}px`
       toolbar.style.top = '0px'
       toolbar.style.transform = `translate(-50%, 0) scale(${1 / toolbarScale})`
@@ -1018,9 +1023,9 @@ export function EditorWorkspace({
       const visibleRight = Math.min(stageBounds.right, window.innerWidth) - margin
       const visibleTop = Math.max(stageBounds.top, 0)
       const visibleWidth = Math.max(0, visibleRight - visibleLeft)
-      const preferredWidth = canvas.selectedIsImage ? 640 : 520
+      const preferredWidth = canvas.selectedIsImage ? 740 : 520
       toolbar.style.width = `${Math.min(preferredWidth, visibleWidth)}px`
-      toolbar.style.maxWidth = `${visibleWidth * toolbarScale}px`
+      toolbar.style.maxWidth = `${visibleWidth}px`
 
       const toolbarBounds = toolbar.getBoundingClientRect()
       if (!toolbarBounds.width || !toolbarBounds.height) return
@@ -1047,7 +1052,11 @@ export function EditorWorkspace({
           ? shapeToolbarTop
           : selectedTop - imageGap - actionHeight - toolbarGap - toolbarBounds.height,
       )
-      const mainTop = visibleTop
+      const isSmallImage = canvas.selectedIsImage &&
+        selectedBounds.width * scaleX < 320 &&
+        selectedBounds.height * scaleY < 320
+      const mainTop = isSmallImage ? visibleTop + 24 : Math.max(0, visibleTop - 8)
+      const imageActionOffset = isSmallImage ? 8 : 8
       const actionLeft = Math.max(
         visibleLeft,
         Math.min(
@@ -1061,7 +1070,7 @@ export function EditorWorkspace({
       if (actionToolbar && actionToolbarBounds?.width && actionToolbarBounds.height) {
         const actionTop = shapeContextToolbar
           ? selectedTop - actionToolbarBounds.height - 8
-          : selectedStackTop + toolbarBounds.height + toolbarGap + 14
+          : selectedStackTop + toolbarBounds.height + toolbarGap + imageActionOffset
         actionToolbar.style.left = `${(actionLeft + actionToolbarBounds.width / 2 - surfaceBounds.left) / scaleX}px`
         actionToolbar.style.top = `${(actionTop + actionToolbarBounds.height - surfaceBounds.top) / scaleY}px`
       }
@@ -1189,8 +1198,8 @@ export function EditorWorkspace({
         const angle = ((selected.angle ?? 0) * Math.PI) / 180
         const sine = Math.sin(angle)
         const cosine = Math.cos(angle)
-        const halfWidth = selected.getScaledWidth() / 2 + 40
-        const halfHeight = selected.getScaledHeight() / 2 + 40
+        const halfWidth = selected.getScaledWidth() / 2 + rotationHandleOffset
+        const halfHeight = selected.getScaledHeight() / 2 + rotationHandleOffset
         const points: Record<RotationHandleSide, { x: number; y: number }> = {
           top: { x: center.x + sine * halfHeight, y: center.y - cosine * halfHeight },
           right: { x: center.x + cosine * halfWidth, y: center.y + sine * halfWidth },
@@ -1276,7 +1285,7 @@ export function EditorWorkspace({
       stage.removeEventListener('scroll', updatePlacement)
       window.removeEventListener('resize', updatePlacement)
     }
-  }, [canvas.dimensions.height, canvas.dimensions.width, canvas.fitScale, canvas.selected, canvas.zoom, rotationHandlePlacement, selectionTransformVersion])
+  }, [canvas.dimensions.height, canvas.dimensions.width, canvas.fitScale, canvas.selected, canvas.zoom, rotationHandleOffset, rotationHandlePlacement, selectionTransformVersion])
   const beginSelectionRotation = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const selected = canvas.selected
     if (event.button !== 0 || !event.isPrimary || !selected || !fabricCanvas || selected.get('layerLocked') === true) return
@@ -2005,6 +2014,7 @@ export function EditorWorkspace({
   }
 
   const addPage = () => {
+    if (pagesSwitching || pendingPageSelectRef.current !== null) return
     const pageId = nextPageIdRef.current
     nextPageIdRef.current += 1
     pendingPageScrollRef.current = pageId
@@ -2203,7 +2213,12 @@ export function EditorWorkspace({
           try {
             await activatePage(pageId)
             const pageDocumentId = await ensurePageDocument(pageId, `Page ${pageId}`)
-            await tools.uploadFile(file, undefined, undefined, pageDocumentId)
+            await tools.uploadFile(
+              file,
+              undefined,
+              { replaceExisting: pageHasImage(pageId) },
+              pageDocumentId,
+            )
             await new Promise<void>((resolve) => {
               requestAnimationFrame(() => resolve())
             })
@@ -3444,7 +3459,7 @@ export function EditorWorkspace({
               )
             })}
  
-            <button type="button" className="page-thumbnail-add" onClick={addPage} aria-label="Add page" title="Add page">
+            <button type="button" className="page-thumbnail-add" onClick={addPage} disabled={pagesSwitching} aria-label="Add page" title="Add page">
               <CopyPlus size={30} strokeWidth={1} aria-hidden="true" />
             </button>
           </div>
