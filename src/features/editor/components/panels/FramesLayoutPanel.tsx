@@ -32,7 +32,11 @@ const layouts: Array<{ id: GridLayoutId; label: string; cells: number }> = [
   { id: "feature-strip-five", label: "Feature strip", cells: 5 },
 ];
 
-export function FramesLayoutPanel() {
+type FramesLayoutPanelProps = {
+  section: "frames" | "grids";
+};
+
+export function FramesLayoutPanel({ section }: FramesLayoutPanelProps) {
   const { canvas, framesLayout } = useEditor();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [frameStyle, setFrameStyle] =
@@ -72,7 +76,7 @@ export function FramesLayoutPanel() {
 
   return (
     <div className="panel-content frames-layout-panel">
-      <section className="control-section">
+      {section === "frames" && <section className="control-section">
         <div className="panel-label-row">
           <span>Frame design</span>
         </div>
@@ -129,11 +133,9 @@ export function FramesLayoutPanel() {
             </p>
           </>
         )}
-      </section>
+      </section>}
 
-      <div className="panel-separator" />
-
-      <section className="control-section">
+      {section === "grids" && <section className="control-section">
         <div className="panel-label-row">
           <span>Grid layouts</span>
         </div>
@@ -195,9 +197,9 @@ export function FramesLayoutPanel() {
         >
           Apply selected layout
         </button>
-      </section>
+      </section>}
 
-      <div className="panel-separator" />
+      {section === "grids" && <><div className="panel-separator" />
 
       <section className="control-section">
         <div className="panel-label-row">
@@ -318,7 +320,7 @@ export function FramesLayoutPanel() {
             Applying a layout replaces the current canvas contents.
           </p>
         )}
-      </section>
+      </section></>}
     </div>
   );
 }

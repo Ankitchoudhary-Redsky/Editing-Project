@@ -150,7 +150,7 @@ export function BackgroundPanel() {
           onClick={() => void background.reset()}
         >
           <RotateCcw size={15} />
-          Reset
+          Restore original background
         </button>
       )}
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { FabricImage, type FabricObject } from 'fabric'
-import { DRAWING_LAYER_TOOL_NAMES, isDrawingLayerName } from '../model/constants'
+import { DRAWING_LAYER_NAME, isDrawingLayerName } from '../model/constants'
 import type { DrawingMode, EditPoint, UsePixelDrawingOptions } from '../model/types'
 import { editImagePixelsInCanvas } from '../operations/editImagePixels'
 import { createImageEditingTransform, createVisibleImageCanvas, getImageBrushScale, toImagePoint } from '../operations/pixelCanvas'
@@ -11,43 +11,6 @@ type PaintMode = Extract<DrawingMode, 'pencil' | 'sketch' | 'marker' | 'highligh
 
 function isPaintMode(mode: DrawingMode): mode is PaintMode {
   return mode === 'pencil' || mode === 'sketch' || mode === 'marker' || mode === 'highlighter' || mode === 'eraser'
-}
-
-function updateDrawingLayerBounds(layer: { canvas: HTMLCanvasElement; image: FabricImage }) {
-  const context = layer.canvas.getContext('2d', { willReadFrequently: true })
-  if (!context) return
-
-  const { width, height } = layer.canvas
-  const pixels = context.getImageData(0, 0, width, height).data
-  let left = width
-  let top = height
-  let right = -1
-  let bottom = -1
-
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      if (pixels[(y * width + x) * 4 + 3] === 0) continue
-      left = Math.min(left, x)
-      top = Math.min(top, y)
-      right = Math.max(right, x)
-      bottom = Math.max(bottom, y)
-    }
-  }
-
-  if (right < left || bottom < top) {
-    layer.image.set({ cropX: 0, cropY: 0, left: 0, top: 0, width: 1, height: 1 })
-  } else {
-    layer.image.set({
-      cropX: left,
-      cropY: top,
-      left,
-      top,
-      width: right - left + 1,
-      height: bottom - top + 1,
-    })
-  }
-  layer.image.setCoords()
-  layer.image.dirty = true
 }
 
 export function usePixelDrawing({
@@ -95,33 +58,73 @@ export function usePixelDrawing({
     brushSizeRef.current = brushSize
   }, [activeDrawingMode, brushSize, drawingColor])
 
-  const getDrawingLayer = useCallback((mode: Exclude<PaintMode, 'eraser'>) => {
+  useEffect(() => {
+    if (!canvas) return
+
+    const syncDrawingTransform = (event: { target?: FabricObject }) => {
+      const target = event.target
+      const image = imageObjectRef.current
+      if (!target || !image) return
+
+      const drawingLayer = canvas.getObjects().find((object) =>
+        object instanceof FabricImage && object.get('name') === DRAWING_LAYER_NAME,
+      )
+      if (!(drawingLayer instanceof FabricImage)) return
+
+      const drawingSelected = target === drawingLayer
+      const imageSelected = target === image
+      if (!drawingSelected && !imageSelected) return
+
+      const source = drawingSelected ? drawingLayer : image
+      const destination = drawingSelected ? image : drawingLayer
+      destination.set({
+        left: source.left,
+        top: source.top,
+        originX: source.originX,
+        originY: source.originY,
+        scaleX: source.scaleX,
+        scaleY: source.scaleY,
+        angle: source.angle,
+        skewX: source.skewX,
+        skewY: source.skewY,
+        flipX: source.flipX,
+        flipY: source.flipY,
+      })
+      destination.setCoords()
+      destination.dirty = true
+      canvas.requestRenderAll()
+    }
+
+    canvas.on('object:moving', syncDrawingTransform)
+    canvas.on('object:scaling', syncDrawingTransform)
+    canvas.on('object:rotating', syncDrawingTransform)
+    canvas.on('object:modified', syncDrawingTransform)
+    return () => {
+      canvas.off('object:moving', syncDrawingTransform)
+      canvas.off('object:scaling', syncDrawingTransform)
+      canvas.off('object:rotating', syncDrawingTransform)
+      canvas.off('object:modified', syncDrawingTransform)
+    }
+  }, [canvas, imageObjectRef])
+
+  const getDrawingLayer = useCallback(() => {
     const targetCanvas = canvasRef.current
     if (!targetCanvas) return null
 
-    const name = DRAWING_LAYER_TOOL_NAMES[mode]
+    const name = DRAWING_LAYER_NAME
     const cached = drawingLayersRef.current.get(name)
     const cachedImage = cached?.image
     const cachedCanvas = cached?.canvas
-    if (
-      cachedImage &&
-      targetCanvas.getObjects().includes(cachedImage) &&
-      cachedImage.canvas === targetCanvas &&
-      cachedCanvas &&
-      cachedImage.getElement() === cachedCanvas
-    ) {
-      return { canvas: cachedCanvas, image: cachedImage }
-    }
-
     const layer = targetCanvas.getObjects().find((object) => object.get('name') === name)
     let layerImage = layer instanceof FabricImage ? layer : null
     let layerCanvas = cachedCanvas
 
     if (!layerImage) {
-      layerCanvas = document.createElement('canvas')
-      layerCanvas.width = targetCanvas.getWidth()
-      layerCanvas.height = targetCanvas.getHeight()
-      layerImage = new FabricImage(layerCanvas, {
+      const createdCanvas = document.createElement('canvas')
+      createdCanvas.width = targetCanvas.getWidth()
+      createdCanvas.height = targetCanvas.getHeight()
+      layerCanvas = createdCanvas
+      layerImage = new FabricImage(createdCanvas, {
         left: 0,
         top: 0,
         originX: 'left',
@@ -131,6 +134,16 @@ export function usePixelDrawing({
         perPixelTargetFind: true,
       })
       layerImage.set('name', name)
+
+      const legacyLayers = targetCanvas.getObjects()
+        .filter((object): object is FabricImage => isDrawingLayerName(object.get('name')) && object instanceof FabricImage && object !== layerImage)
+      const context = createdCanvas.getContext('2d', { willReadFrequently: true })
+      legacyLayers.forEach((legacyLayer) => {
+        const element = legacyLayer.getElement()
+        if (context) context.drawImage(element, 0, 0, targetCanvas.getWidth(), targetCanvas.getHeight())
+        targetCanvas.remove(legacyLayer)
+      })
+
       targetCanvas.add(layerImage)
       targetCanvas.bringObjectToFront(layerImage)
     } else {
@@ -142,14 +155,48 @@ export function usePixelDrawing({
         layerCanvas.width = targetCanvas.getWidth()
         layerCanvas.height = targetCanvas.getHeight()
         const context = layerCanvas.getContext('2d', { willReadFrequently: true })
-        if (context) context.drawImage(element, 0, 0, layerCanvas.width, layerCanvas.height)
+        if (context) context.drawImage(element, 0, 0, targetCanvas.getWidth(), targetCanvas.getHeight())
         layerImage.setElement(layerCanvas)
       }
+
+      const legacyLayers = targetCanvas.getObjects()
+        .filter((object): object is FabricImage => isDrawingLayerName(object.get('name')) && object instanceof FabricImage && object !== layerImage)
+      const context = layerCanvas instanceof HTMLCanvasElement
+        ? layerCanvas.getContext('2d', { willReadFrequently: true })
+        : null
+      legacyLayers.forEach((legacyLayer) => {
+        const legacyElement = legacyLayer.getElement()
+        if (context) context.drawImage(legacyElement, 0, 0, targetCanvas.getWidth(), targetCanvas.getHeight())
+        targetCanvas.remove(legacyLayer)
+      })
     }
+
+    if (!layerCanvas) return null
+
+    const baseImage = imageObjectRef.current
+    layerImage.set({
+      left: baseImage?.left ?? 0,
+      top: baseImage?.top ?? 0,
+      originX: baseImage?.originX ?? 'left',
+      originY: baseImage?.originY ?? 'top',
+      scaleX: baseImage?.scaleX ?? 1,
+      scaleY: baseImage?.scaleY ?? 1,
+      angle: baseImage?.angle ?? 0,
+      skewX: baseImage?.skewX ?? 0,
+      skewY: baseImage?.skewY ?? 0,
+      flipX: baseImage?.flipX ?? false,
+      flipY: baseImage?.flipY ?? false,
+      cropX: 0,
+      cropY: 0,
+      width: layerCanvas.width,
+      height: layerCanvas.height,
+    })
+    layerImage.setCoords()
+    layerImage.dirty = true
 
     drawingLayersRef.current.set(name, { canvas: layerCanvas, image: layerImage })
     return { canvas: layerCanvas, image: layerImage }
-  }, [canvasRef])
+  }, [canvasRef, imageObjectRef])
 
   const getEraserLayers = useCallback(() => {
     const targetCanvas = canvasRef.current
@@ -179,7 +226,7 @@ export function usePixelDrawing({
     if (!targetCanvas || points.length === 0) return
     const layers: Array<{ canvas: HTMLCanvasElement; image: FabricImage }> = mode === 'eraser'
       ? getEraserLayers()
-      : [getDrawingLayer(mode)].filter((layer): layer is NonNullable<typeof layer> => layer !== null)
+      : [getDrawingLayer()].filter((layer): layer is NonNullable<typeof layer> => layer !== null)
 
     for (const layer of layers) {
       if (layer.image.get('layerLocked') === true) continue
@@ -235,7 +282,7 @@ export function usePixelDrawing({
     if (!mode || points.length === 0) return
     const layers = mode === 'eraser'
       ? getEraserLayers()
-      : [getDrawingLayer(mode)].filter((layer): layer is NonNullable<typeof layer> => layer !== null)
+      : [getDrawingLayer()].filter((layer): layer is NonNullable<typeof layer> => layer !== null)
     if (!layers.length) return
 
     for (const layer of layers) {
@@ -255,7 +302,7 @@ export function usePixelDrawing({
       gestureBaseCanvasesRef.current.clear()
       const layers = mode === 'eraser'
         ? getEraserLayers()
-        : [getDrawingLayer(mode)].filter((layer): layer is NonNullable<typeof layer> => layer !== null)
+        : [getDrawingLayer()].filter((layer): layer is NonNullable<typeof layer> => layer !== null)
       for (const layer of layers) {
         const baseCanvas = document.createElement('canvas')
         baseCanvas.width = layer.canvas.width
@@ -408,8 +455,11 @@ export function usePixelDrawing({
         flushPendingDrawing()
         const affectedLayers = mode === 'eraser'
           ? getEraserLayers()
-          : [getDrawingLayer(mode)].filter((layer): layer is NonNullable<typeof layer> => layer !== null)
-        affectedLayers.forEach(updateDrawingLayerBounds)
+          : [getDrawingLayer()].filter((layer): layer is NonNullable<typeof layer> => layer !== null)
+        affectedLayers.forEach((layer) => {
+          layer.image.setCoords()
+          layer.image.dirty = true
+        })
         gestureBaseCanvasesRef.current.clear()
         canvas.requestRenderAll()
       }

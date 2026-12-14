@@ -49,6 +49,7 @@ export type EditorTool =
   | "signature"
   | "sticky-note"
   | "frames-layout"
+  | "grids-layout"
   | "charts";
 export type DrawingMode =
   | "pencil"

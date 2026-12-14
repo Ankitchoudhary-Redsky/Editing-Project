@@ -210,6 +210,9 @@
   overflow: visible;
   pointer-events: none;
 }
+.hover-selection-outline {
+  z-index: 18;
+}
 .selection-rotate-handle {
   position: absolute;
   z-index: 20;
@@ -389,9 +392,6 @@
 }
 .selected-image-toolbar button.selected-image-toolbar-label-button span {
   display: inline;
-}
-.selected-image-toolbar button.selected-image-toolbar-edit-button svg {
-  display: none;
 }
 .selected-image-toolbar button:hover:not(:disabled) {
   color: #6437b2;

@@ -43,7 +43,8 @@ export const sidebarCategories: SidebarCategory[] = [
       { id: "stickers", label: "Stickers" },
       { id: "signature", label: "Signature" },
       { id: "sticky-note", label: "Sticky notes" },
-      { id: "frames-layout", label: "Frames & layouts" },
+      { id: "frames-layout", label: "Frames" },
+      { id: "grids-layout", label: "Grids" },
       { id: "charts", label: "Charts" },
     ],
   },
@@ -106,6 +107,6 @@ export function getSidebarCategoryForTool(tool: EditorTool): SidebarCategoryId {
   if (tool === "text") return "text";
   if (tool === "signature") return "elements";
   if (tool === "video-upload" || tool === "video-trim" || tool === "music") return "apps";
-  if (["shapes", "stickers", "sticky-note", "frames-layout", "charts"].includes(tool)) return "elements";
+  if (["shapes", "stickers", "sticky-note", "frames-layout", "grids-layout", "charts"].includes(tool)) return "elements";
   return "tools";
 }

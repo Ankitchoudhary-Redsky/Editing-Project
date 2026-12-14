@@ -1,4 +1,4 @@
-import { ArrowLeft, LoaderCircle, Search, X } from "lucide-react";
+import { LoaderCircle, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useEditor } from "../EditorContext";
 import { sidebarCategories } from "../model/sidebarCategories";
@@ -105,24 +105,13 @@ export function ToolPanel({ activeCategory: activeCategoryId, onOpenWorkspace, o
         </div>
         <button
           type="button"
-          className="icon-button panel-close"
+          className="icon-button panel-close panel-close-primary"
           onClick={onClose}
           title={`Close ${activeCategory.label}`}
           aria-label={`Close ${activeCategory.label}`}
         >
           <X size={17} />
         </button>
-        {activeCategory.id === "tools" && selectedTool !== "select" && selectedTool !== "layers" && (
-          <button
-            type="button"
-            className="icon-button panel-close"
-            onClick={() => tools.setActive("select")}
-            title="Back to tools"
-            aria-label="Back to tools"
-          >
-            <ArrowLeft size={17} />
-          </button>
-        )}
       </div>
       {showSubtools && (
         <nav
@@ -189,10 +178,11 @@ export function ToolPanel({ activeCategory: activeCategoryId, onOpenWorkspace, o
                     className="project-design-card"
                     key={workspace.id}
                     onClick={() => onOpenWorkspace(workspace.id)}
-                    title={`Open ${workspace.name}`}
+                    aria-label={`Open ${workspace.name || "Untitled Design"}`}
                   >
                     <span className="project-design-preview">
                       {workspace.imageUrl ? <img src={workspace.imageUrl} alt="" loading="lazy" /> : null}
+                      <span className="project-open-label">Open {workspace.name || "project"}</span>
                     </span>
                     <strong>{workspace.name || "Untitled Design"}</strong>
                     <small>{workspace.pages.length} {workspace.pages.length === 1 ? "page" : "pages"}</small>
@@ -226,7 +216,8 @@ export function ToolPanel({ activeCategory: activeCategoryId, onOpenWorkspace, o
       {selectedTool === "video-upload" && <VideoUploadPanel />}
       {selectedTool === "video-trim" && <VideoTrimPanel />}
       {selectedTool === "layers" && <LayersPanel />}
-      {selectedTool === "frames-layout" && <FramesLayoutPanel />}
+      {selectedTool === "frames-layout" && <FramesLayoutPanel section="frames" />}
+      {selectedTool === "grids-layout" && <FramesLayoutPanel section="grids" />}
       {selectedTool === "charts" && <ChartPanel />}
       {selectedTool === "shadows" && <ShadowPanel />}
       {selectedTool === "animate" && <AnimatePanel />}

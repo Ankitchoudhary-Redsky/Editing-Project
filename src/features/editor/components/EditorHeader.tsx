@@ -4,6 +4,7 @@ import {
   Download,
   Eye,
   FolderOpen,
+  Scaling,
   Redo2,
   Share2,
   Undo2,
@@ -21,9 +22,10 @@ import "../../../styles/editor/collaboration.css";
 type EditorHeaderProps = {
   featureSearch: string;
   setFeatureSearch: (value: string) => void;
+  onOpenResize: () => void;
 };
 
-export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderProps) {
+export function EditorHeader({ featureSearch, setFeatureSearch, onOpenResize }: EditorHeaderProps) {
   const {
     canvas,
     history,
@@ -152,6 +154,16 @@ export function EditorHeader({ featureSearch, setFeatureSearch }: EditorHeaderPr
           e<span>studio</span>
         </span>
       </div>
+      <button
+        className="preview-button header-resize-button"
+        type="button"
+        title="Resize canvas"
+        aria-label="Resize canvas"
+        disabled={!canvas.hasDocument || editorMode.active !== "image"}
+        onClick={onOpenResize}
+      >
+        <Scaling size={16} /> Resize
+      </button>
       <div className="project-title">
         <div>
           {project.isRenaming ? (

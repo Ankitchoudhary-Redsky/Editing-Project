@@ -16,15 +16,18 @@ export function EditorShell({
   setCanvasElement,
   setStageElement,
 }: EditorShellProps) {
-  const { tools, canvas, pages, handleDrop } = useEditor();
+  const { tools, canvas, pages, background, handleDrop } = useEditor();
   const workspaceOpener = useRef<(workspaceId: string) => Promise<void>>(async () => {});
   const [featureSearch, setFeatureSearch] = useState("");
   const [closedCategory, setClosedCategory] = useState<SidebarCategoryId | null>(null);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [editImageOpen, setEditImageOpen] = useState(false);
+  const [resizePanelOpen, setResizePanelOpen] = useState(false);
+  const [backgroundPanelOpen, setBackgroundPanelOpen] = useState(false);
   const inferredCategory = getSidebarCategoryForTool(tools.active);
   const activeSidebarCategory = projectsOpen
     ? "projects"
+    : resizePanelOpen ? "tools"
     : closedCategory === inferredCategory ? null : inferredCategory;
   const showEditorTools = canvas.hasDocument || pages.activeId !== null;
   const registerWorkspaceOpener = useCallback((opener: (workspaceId: string) => Promise<void>) => {
@@ -32,7 +35,9 @@ export function EditorShell({
   }, []);
 
   const setActiveSidebarCategory = (category: SidebarCategoryId | null) => {
+    setBackgroundPanelOpen(false);
     setEditImageOpen(false);
+    setResizePanelOpen(false);
     if (category === null) {
       if (activeSidebarCategory === "projects") {
         setProjectsOpen(false);
@@ -46,7 +51,9 @@ export function EditorShell({
   };
 
   const activateToolPanel = (tool: EditorTool) => {
+    setBackgroundPanelOpen(false);
     setEditImageOpen(false);
+    setResizePanelOpen(false);
     setClosedCategory(null);
     setProjectsOpen(false);
     tools.setActive(tool);
@@ -63,8 +70,11 @@ export function EditorShell({
   
 
   return (
+    <>
     <main
       className="editor-app"
+      inert={background.isRemoving}
+      aria-busy={background.isRemoving}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -73,6 +83,13 @@ export function EditorShell({
         <EditorHeader
           featureSearch={featureSearch}
           setFeatureSearch={setFeatureSearch}
+          onOpenResize={() => {
+            setClosedCategory(null)
+            setProjectsOpen(false)
+            setEditImageOpen(false)
+            setResizePanelOpen(true)
+            tools.setActive("resize")
+          }}
         />
       )}
       <input
@@ -88,16 +105,19 @@ export function EditorShell({
       <section className="editor-body">
         {showEditorTools && (
           <ToolRail
-            activeCategory={editImageOpen ? null : activeSidebarCategory}
+            activeCategory={editImageOpen || resizePanelOpen || backgroundPanelOpen ? null : activeSidebarCategory}
             setActiveCategory={setActiveSidebarCategory}
           />
         )}
         {showEditorTools && editImageOpen && canvas.selectedIsImage ? (
           <EditImageSidebar key={canvas.objects.indexOf(canvas.selected!)} onClose={() => setEditImageOpen(false)} />
-        ) : showEditorTools && activeSidebarCategory && (
+        ) : showEditorTools && (backgroundPanelOpen || activeSidebarCategory) && (
           <ToolPanel
-            activeCategory={activeSidebarCategory}
-            onClose={() => setActiveSidebarCategory(null)}
+            activeCategory={backgroundPanelOpen ? "tools" : activeSidebarCategory!}
+            onClose={() => {
+              setBackgroundPanelOpen(false);
+              setActiveSidebarCategory(null);
+            }}
             onOpenWorkspace={(workspaceId) => {
               void workspaceOpener.current(workspaceId).catch((error: unknown) => {
                 tools.setNotice(error instanceof Error ? error.message : "Workspace could not be opened.");
@@ -112,6 +132,14 @@ export function EditorShell({
           registerWorkspaceOpener={registerWorkspaceOpener}
           activateToolPanel={activateToolPanel}
           onEditImage={() => setEditImageOpen(true)}
+          onOpenBackground={() => {
+            setBackgroundPanelOpen(true);
+            setEditImageOpen(false);
+            setResizePanelOpen(false);
+            setProjectsOpen(false);
+            setClosedCategory(null);
+            tools.setActive("background");
+          }}
         />
       </section>
       <EditorNotice />
@@ -121,5 +149,6 @@ export function EditorShell({
         {historyVersion > 0 ? "Document updated" : ""}
       </span>
     </main>
+    </>
   );
 }

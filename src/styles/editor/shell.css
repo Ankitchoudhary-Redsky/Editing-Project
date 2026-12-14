@@ -72,6 +72,14 @@
   color: #fff;
   background: #ffffff16;
 }
+.topbar .header-resize-button {
+  border: 0;
+  background: transparent;
+}
+.topbar .header-resize-button:hover:not(:disabled) {
+  border-color: transparent;
+  background: transparent;
+}
 .topbar .download-button {
   border-color: #fff;
   color: #5834a4;

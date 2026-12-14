@@ -2,35 +2,59 @@ export async function removeImageBackground(
   source: string,
   onProgress?: (message: string) => void,
 ): Promise<string> {
-  const { removeBackground: imglyRemoveBackground } = await import('@imgly/background-removal')
-  const result = await imglyRemoveBackground(source, {
-    progress: (key, current, total) => {
-      const percent = total > 0
-        ? Math.round((current / total) * 100)
-        : 0
-
-      onProgress?.(`${key.replaceAll(':', ' ')} — ${percent}%`)
-    },
-  })
+  const worker = new Worker(new URL('./removeImageBackground.worker.ts', import.meta.url), { type: 'module' })
 
   return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
+    const timeoutId = window.setTimeout(() => {
+      worker.terminate()
+      reject(new Error('Background removal timed out. Check your internet connection and try again.'))
+    }, 180_000)
 
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result)
-      } else {
-        reject(new Error('Could not convert the result to an image.'))
+    const finish = () => {
+      window.clearTimeout(timeoutId)
+      worker.terminate()
+    }
+
+    worker.onmessage = (event: MessageEvent<RemoveBackgroundWorkerMessage>) => {
+      const message = event.data
+      if (message.type === 'progress') {
+        onProgress?.(message.message)
+        return
       }
+
+      finish()
+      if (message.type === 'error') {
+        reject(new Error(message.message))
+        return
+      }
+
+      const reader = new FileReader()
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result)
+        else reject(new Error('Could not convert the result to an image.'))
+      }
+      reader.onerror = () => reject(new Error('Could not read the background-removal result.'))
+      reader.readAsDataURL(new Blob([message.result], { type: 'image/png' }))
     }
 
-    reader.onerror = () => {
-      reject(new Error('Could not read the background-removal result.'))
+    worker.onerror = (event) => {
+      finish()
+      reject(new Error(event.message || 'Background removal failed. Please try again.'))
     }
 
-    reader.readAsDataURL(result)
+    worker.onmessageerror = () => {
+      finish()
+      reject(new Error('Background removal returned an unreadable result.'))
+    }
+
+    worker.postMessage({ source })
   })
 }
+
+type RemoveBackgroundWorkerMessage =
+  | { type: 'progress'; message: string }
+  | { type: 'result'; result: ArrayBuffer }
+  | { type: 'error'; message: string }
 
 export async function hasTransparentPixels(
   source: string,

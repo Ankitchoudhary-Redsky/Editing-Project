@@ -703,6 +703,45 @@
   line-height: 1.5;
 }
 
+.background-image-processing-overlay {
+  position: absolute;
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px;
+  color: #fff;
+  background: #18251f9c;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: progress;
+}
+
+.background-image-processing-overlay > span {
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.background-image-progress-track {
+  display: block;
+  width: min(220px, 85%);
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #ffffff70;
+}
+
+.background-image-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #fff;
+  transition: width 180ms ease-out;
+}
+
 .background-spinner {
   animation: background-spin 1s linear infinite;
 }

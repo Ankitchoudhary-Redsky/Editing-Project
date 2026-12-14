@@ -38,7 +38,7 @@ const destinations: ElementDestination[] = [
   { label: 'Charts', tool: 'charts', icon: ChartNoAxesColumnIncreasing },
   { label: 'Tables', tool: 'draw-remove', icon: Table2 },
   { label: 'Frames', tool: 'frames-layout', icon: PanelsTopLeft },
-  { label: 'Grids', tool: 'frames-layout', icon: Grid2X2 },
+  { label: 'Grids', tool: 'grids-layout', icon: Grid2X2 },
   { label: '3D', tool: 'shapes', icon: Box, mode: '3d' },
 ]
 

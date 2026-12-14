@@ -14,10 +14,10 @@ import {
   UnlockKeyhole,
   Upload,
   Copy, CopyPlus, Rotate3D, RotateCcw, RotateCw,
-  Ellipsis, AlignLeft, AlignCenter, AlignRight, Bold, Italic, Underline, Strikethrough, Minus, Plus, Download, Link2,
+  Ellipsis, AlignLeft, AlignCenter, AlignRight, Bold, Italic, Underline, Strikethrough, Minus, Plus, Download, Link2, LoaderCircle,
   ExternalLink, MessageSquare, Layers3, ChevronRight, Clipboard, ClipboardPaste,
   Paintbrush as PaintbrushIcon, BookmarkPlus, Crop, FlipHorizontal2,
-  FlipVertical2, SlidersHorizontal, ChartNoAxesColumnIncreasing,
+  FlipVertical2, SlidersHorizontal, ChartNoAxesColumnIncreasing, Replace, Sparkles,
 } from "lucide-react";
 import { createPortal } from 'react-dom'
 import type { DragEvent, PointerEvent as ReactPointerEvent, ReactNode, Ref } from 'react'
@@ -46,6 +46,7 @@ type EditorWorkspaceProps = {
   registerWorkspaceOpener: (opener: (workspaceId: string) => Promise<void>) => void
   activateToolPanel: (tool: EditorTool) => void
   onEditImage: () => void
+  onOpenBackground: () => void
 }
 
 type WorkspaceCanvasSurfaceProps = CanvasSurfaceProps & {
@@ -232,6 +233,7 @@ export function EditorWorkspace({
   registerWorkspaceOpener,
   activateToolPanel,
   onEditImage,
+  onOpenBackground,
 }: EditorWorkspaceProps & { historyVersion: number }) {
   const { setSaveDialogOpen } = useTemplateFeature()
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -345,6 +347,7 @@ export function EditorWorkspace({
     selected: FabricObject
     side: RotationHandleSide
   } | null>(null)
+  const [hoveredObject, setHoveredObject] = useState<FabricObject | null>(null)
   const objectMenuRef = useRef<HTMLDivElement | null>(null)
   const objectMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [objectMenuPosition, setObjectMenuPosition] = useState<{
@@ -507,7 +510,11 @@ export function EditorWorkspace({
     return created
   }, [createBlankWorkspace, setAddedPages, setActivePageId, setPageOrder])
 
-  const activatePage = useCallback((pageId: number | null, afterActivation?: () => Promise<void>) => {
+  const activatePage = useCallback((
+    pageId: number | null,
+    afterActivation?: () => Promise<void>,
+    restorePages = pageId === null,
+  ) => {
     const activation = enqueuePageOperation(pageActivationQueueRef, async () => {
       const previousPageId = activePageId
       const previousDocumentId = collaborationDocumentId
@@ -523,7 +530,7 @@ export function EditorWorkspace({
         if (!selected) return
         selectedPage = true
         if (targetDocumentId) {
-          await openCollaborationDocument(targetDocumentId, false, pageId === null)
+          await openCollaborationDocument(targetDocumentId, false, restorePages)
         }
         resetCanvasDiffBaseline()
       } catch (error) {
@@ -724,8 +731,8 @@ export function EditorWorkspace({
       if (
         message.workspaceId !== workspaceId ||
         message.clientId === clientId ||
-        addedPages.some((page) => page.documentId === message.documentId) ||
-        deletedRemotePageIdsRef.current.has(message.documentId)
+        deletedRemotePageIdsRef.current.has(message.documentId) ||
+        addedPages.some((page) => page.documentId === message.documentId)
       ) return
       const localId = nextPageIdRef.current++
       setAddedPages((pages) => pages.some((page) => page.documentId === message.documentId)
@@ -910,6 +917,9 @@ export function EditorWorkspace({
   )
   const selectedThreeDBounds = selectedThreeDObject?.getBoundingRect()
   const selectedBounds = canvas.selected?.getBoundingRect()
+  const backgroundImage = fabricCanvas?.getObjects().find((object) => object.get(BASE_IMAGE_PROPERTY) === true)
+    ?? (canvas.selected instanceof FabricImage ? canvas.selected : null)
+  const backgroundImageBounds = backgroundImage?.getBoundingRect()
   const selectedTextAnchorBounds = text.selected && canvas.selected === text.selected
     ? (() => {
         const baseImage = fabricCanvas?.getObjects().find((object) => object.get(BASE_IMAGE_PROPERTY) === true)
@@ -1052,11 +1062,11 @@ export function EditorWorkspace({
           ? shapeToolbarTop
           : selectedTop - imageGap - actionHeight - toolbarGap - toolbarBounds.height,
       )
-      const isSmallImage = canvas.selectedIsImage &&
-        selectedBounds.width * scaleX < 320 &&
+      const isSmallSelection = selectedBounds.width * scaleX < 320 &&
         selectedBounds.height * scaleY < 320
-      const mainTop = isSmallImage ? visibleTop + 24 : Math.max(0, visibleTop - 8)
-      const imageActionOffset = isSmallImage ? 8 : 8
+      const isSmallImage = canvas.selectedIsImage && isSmallSelection
+      const mainTop = isSmallImage ? visibleTop + 8 : visibleTop
+      const imageActionOffset = canvas.selectedIsImage ? (isSmallImage ? 8 : 14) : 8
       const actionLeft = Math.max(
         visibleLeft,
         Math.min(
@@ -1069,7 +1079,7 @@ export function EditorWorkspace({
       toolbar.style.top = `${(mainTop + toolbarBounds.height - surfaceBounds.top) / scaleY}px`
       if (actionToolbar && actionToolbarBounds?.width && actionToolbarBounds.height) {
         const actionTop = shapeContextToolbar
-          ? selectedTop - actionToolbarBounds.height - 8
+          ? selectedTop - actionToolbarBounds.height - (isSmallSelection ? 24 : 8)
           : selectedStackTop + toolbarBounds.height + toolbarGap + imageActionOffset
         actionToolbar.style.left = `${(actionLeft + actionToolbarBounds.width / 2 - surfaceBounds.left) / scaleX}px`
         actionToolbar.style.top = `${(actionTop + actionToolbarBounds.height - surfaceBounds.top) / scaleY}px`
@@ -1177,6 +1187,20 @@ export function EditorWorkspace({
       fabricCanvas.off('object:scaling', refreshSelectionTransform)
       fabricCanvas.off('object:rotating', refreshSelectionTransform)
       fabricCanvas.off('object:modified', refreshSelectionTransform)
+    }
+  }, [fabricCanvas])
+  useEffect(() => {
+    if (!fabricCanvas) return
+    const updateHoveredObject = (event: { target?: FabricObject }) => {
+      const target = event.target ?? null
+      setHoveredObject((current) => current === target ? current : target)
+    }
+    const clearHoveredObject = () => setHoveredObject(null)
+    fabricCanvas.on('mouse:move', updateHoveredObject)
+    fabricCanvas.on('mouse:out', clearHoveredObject)
+    return () => {
+      fabricCanvas.off('mouse:move', updateHoveredObject)
+      fabricCanvas.off('mouse:out', clearHoveredObject)
     }
   }, [fabricCanvas])
   useEffect(() => {
@@ -2408,7 +2432,7 @@ export function EditorWorkspace({
       )
     }
     const nextPageId = addedPages.find((item) => item.id !== pageId)?.id ?? null
-    const activation = activePageId === pageId ? activatePage(nextPageId) : Promise.resolve()
+    const activation = activePageId === pageId ? activatePage(nextPageId, undefined, false) : Promise.resolve()
 
     setAddedPages((pages) => pages.filter((item) => item.id !== pageId))
     pageUploadInputsRef.current.delete(pageId)
@@ -2640,6 +2664,35 @@ export function EditorWorkspace({
                 ? void handleFirstPageDrop(event)
                 : void handlePageDrop(event, activePageId)}
             >
+              {background.isRemoving && backgroundImageBounds && (
+                <div
+                  className="background-image-processing-overlay"
+                  style={{
+                    left: backgroundImageBounds.left,
+                    top: backgroundImageBounds.top,
+                    width: backgroundImageBounds.width,
+                    height: backgroundImageBounds.height,
+                  }}
+                  role="status"
+                  aria-live="polite"
+                >
+                  <LoaderCircle className="background-spinner" size={22} aria-hidden="true" />
+                  <span>{background.progress || 'Removing background…'}</span>
+                  <span
+                    className="background-image-progress-track"
+                    role="progressbar"
+                    aria-label="Background removal progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Number.parseInt(background.progress.match(/^(\d{1,3})%/)?.[1] ?? '0', 10)}
+                  >
+                    <span
+                      className="background-image-progress-fill"
+                      style={{ width: `${background.progress.match(/^(\d{1,3})%/)?.[1] ?? 0}%` }}
+                    />
+                  </span>
+                </div>
+              )}
               {canvas.hasDocument && editorMode.active === 'image' && (
                 <>
                   <div
@@ -2675,6 +2728,24 @@ export function EditorWorkspace({
                     }}
                   />
                 </>
+              )}
+              {!canvas.selected && hoveredObject && fabricCanvas?.getObjects().includes(hoveredObject) && (
+                <svg
+                  className="full-selection-outline hover-selection-outline"
+                  width={canvas.dimensions.width}
+                  height={canvas.dimensions.height}
+                  viewBox={`0 0 ${canvas.dimensions.width} ${canvas.dimensions.height}`}
+                  aria-hidden="true"
+                >
+                  <polygon
+                    points={hoveredObject.getCoords().map((point) => `${point.x},${point.y}`).join(' ')}
+                    fill="none"
+                    stroke="#8b5cf6"
+                    strokeWidth={1.5 / toolbarScale}
+                    strokeDasharray={`${5 / toolbarScale} ${4 / toolbarScale}`}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
               )}
               {fabricCanvas && canvas.selected && selectedBounds && (() => {
                 void selectionTransformVersion
@@ -2806,16 +2877,20 @@ export function EditorWorkspace({
                   aria-label={canvas.selectedIsImage ? "Selected image editing tools" : "Selected shape editing tools"}
                 >
                   {canvas.selectedIsImage ? <>
-                    <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={onEditImage} title="Edit image" aria-label="Edit image"><span>Edit</span></button>
-                    {canvas.selected.get(BASE_IMAGE_PROPERTY) === true && <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={replaceActivePageImage} title="Replace image" aria-label="Replace image"><span>Replace</span></button>}
+                    <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={onEditImage} title="Edit image" aria-label="Edit image"><Pencil size={15} /><span>Edit</span></button>
+                    {canvas.selected.get(BASE_IMAGE_PROPERTY) === true && <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={replaceActivePageImage} title="Replace image" aria-label="Replace image"><Replace size={15} /><span>Replace</span></button>}
                     <button
                       type="button"
                       className="selected-image-toolbar-label-button selected-image-toolbar-edit-button"
-                      onClick={() => void (background.removed ? background.reset() : background.remove())}
+                      onClick={() => {
+                        onOpenBackground()
+                        if (!background.removed) void background.remove()
+                      }}
                       disabled={background.isRemoving}
                       title={background.removed ? "Restore background" : "Remove background"}
                       aria-label={background.removed ? "Restore background" : "Remove background"}
                     >
+                      <Eraser size={15} />
                       <span>{background.isRemoving ? "Removing…" : "BG Remover"}</span>
                     </button>
                     <button type="button" onClick={() => activateSelectedImageTool("adjust")} title="Adjust image" aria-label="Adjust image"><SlidersHorizontal size={18} /></button>
@@ -2827,7 +2902,7 @@ export function EditorWorkspace({
                         aria-label="Image tint color"
                       />
                     </label>
-                    <button type="button" onClick={() => tools.beginCrop()} title="Crop image" aria-label="Crop image"><Crop size={16} /></button>
+                    <button type="button" className="selected-image-toolbar-label-button" onClick={() => tools.beginCrop()} title="Crop image" aria-label="Crop image"><Crop size={15} /><span>Crop</span></button>
                     <button
                       ref={flipButtonRef}
                       type="button"
@@ -2848,7 +2923,7 @@ export function EditorWorkspace({
                       title="Flip image"
                       aria-label="Flip image"
                     >
-                      <span>Flip</span>
+                      <FlipHorizontal2 size={15} /><span>Flip</span>
                     </button>
                     {flipMenuPosition && createPortal(
                       <div
@@ -2867,7 +2942,7 @@ export function EditorWorkspace({
                       </div>,
                       document.body,
                     )}
-                    <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={() => activateSelectedImageTool("animate")} title="Animate image" aria-label="Animate image"><span>Animate</span></button>
+                    <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={() => activateSelectedImageTool("animate")} title="Animate image" aria-label="Animate image"><Sparkles size={15} /><span>Animate</span></button>
                   </> : <>
                     <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={() => activateSelectedObjectTool("shapes")} title="Edit shape" aria-label="Edit shape"><span>Edit</span></button>
                     <select

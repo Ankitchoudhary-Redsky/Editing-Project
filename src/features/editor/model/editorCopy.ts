@@ -13,6 +13,8 @@ export const editorHeadings = {
     background: 'Background',
     'draw-remove': 'Draw & Remove',
     stickers: 'Animated Stickers',
+    'frames-layout': 'Frames',
+    'grids-layout': 'Grids',
   },
   imageToVideo: 'Image to Video',
   emptyEditor: 'Your next idea starts here',

@@ -32,7 +32,7 @@ export function useImageBackground({
     const requestId = ++removalRequestRef.current
 
     setIsRemovingBackground(true)
-    setBackgroundProgress('Preparing AI model...')
+    setBackgroundProgress('0% — Preparing AI model...')
     try {
       const source = imageSourceRef.current
       if (!source) throw new Error('The original image source is unavailable.')
@@ -61,6 +61,8 @@ export function useImageBackground({
       recordHistory(true)
       syncObjects()
       setNotice('Background removed successfully.')
+      setBackgroundProgress('100% — Complete')
+      await new Promise((resolve) => window.setTimeout(resolve, 250))
     } catch (error) {
       if (requestId === removalRequestRef.current) {
         setNotice(error instanceof Error ? error.message : 'Background removal failed. Please try again.')
