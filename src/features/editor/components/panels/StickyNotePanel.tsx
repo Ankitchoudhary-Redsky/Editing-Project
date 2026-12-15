@@ -6,7 +6,7 @@ import { createStickyNoteObject, STICKY_NOTE_COLORS } from '../../operations/ove
 export function StickyNotePanel() {
   const { canvas, fabricCanvas, tools } = useEditor()
   const [noteText, setNoteText] = useState('')
-  const [noteColor, setNoteColor] = useState<string>(STICKY_NOTE_COLORS[0])
+  const [noteColor, setNoteColor] = useState<(typeof STICKY_NOTE_COLORS)[number]>(STICKY_NOTE_COLORS[0])
 
   const addNote = () => {
     if (!fabricCanvas || !canvas.hasImage) return
