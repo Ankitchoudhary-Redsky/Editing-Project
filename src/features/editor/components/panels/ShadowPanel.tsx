@@ -186,7 +186,7 @@ export function ShadowPanel() {
             </div>
           </section>
 
-          <section className="shadow-section shadow-controls">
+          {selected?.shadow && <section className="shadow-section shadow-controls">
             <div className="shadow-heading-row"><div><span className="field-label">Adjust shadow</span><p>Fine-tune the selected style</p></div></div>
             <div className="dimensions-fields shadow-color-fields">
               <label className="field-label color-field">Colour<input type="color" value={settings.color} disabled={!enabled} onChange={(event) => update({ color: event.target.value })} /></label>
@@ -201,7 +201,7 @@ export function ShadowPanel() {
             {visibleControls.includes('angle') && <label className="range-field"><span>{activePreset === 'angled' ? 'Rotation' : activePreset === 'backdrop' ? 'Direction' : 'Angle'} <b>{settings.angle}°</b></span><input type="range" min="0" max="359" value={settings.angle} disabled={!enabled || settings.distance === 0} onChange={(event) => updateRange({ angle: Number(event.target.value) })} /></label>}
             {visibleControls.includes('distance') && <label className="range-field"><span>Distance <b>{settings.distance}</b></span><input type="range" min="0" max="100" value={settings.distance} disabled={!enabled} onChange={(event) => updateRange({ distance: Number(event.target.value) })} /></label>}
             {visibleControls.includes('curve') && <label className="range-field"><span>Curve <b>{settings.curve}</b></span><input type="range" min="0" max="100" value={settings.curve} disabled={!enabled || settings.distance === 0} onChange={(event) => updateRange({ curve: Number(event.target.value) })} /></label>}
-          </section>
+          </section>}
     </div>
   )
 }

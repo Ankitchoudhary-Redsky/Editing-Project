@@ -597,7 +597,7 @@ export interface EditorContextValue {
   preview: {
     open: boolean;
     imageUrl: string;
-    mode: "image" | "video";
+    mode: "image" | "video" | "animated";
     video: VideoPreviewData | null;
     setVideo: Dispatch<SetStateAction<VideoPreviewData | null>>;
     show: () => void;
@@ -1142,7 +1142,7 @@ export type UseEditorToolActionsOptions = {
   setSelectedFilter: (filter: FilterId) => void;
   setFilterIntensity: (intensity: number) => void;
   setPreviewUrl: (url: string) => void;
-  setPreviewMode: (mode: "image" | "video") => void;
+  setPreviewMode: (mode: "image" | "video" | "animated") => void;
   setPreviewOpen: (open: boolean) => void;
   setExportOpen: (open: boolean) => void;
   setExportBusy: (busy: boolean) => void;

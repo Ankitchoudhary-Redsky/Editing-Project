@@ -55,6 +55,7 @@ import whatsappLogo from "../../../assets/whatshapp.jpeg";
 import { TEMPLATE_CATEGORIES, useTemplateFeature } from "../../templates";
 import { TemplatePreview } from "../../templates/components/TemplatePreview";
 import { useAuth } from "../../auth/authContext";
+import useClickOutside from "../hooks/useClickOutside"
 
 const HOME_TEMPLATE_SUBCATEGORIES = [
   "Presentation Templates",
@@ -198,6 +199,15 @@ export function UploadLanding({
   const [templateBrowseCategory, setTemplateBrowseCategory] = useState<string | null>(null);
   const { templates, loading: templatesLoading, applyTemplateToNewCanvas, busy: templateBusy } = useTemplateFeature();
   const { user, signOut } = useAuth();
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const profileRef = useRef<any>(null);
+  useClickOutside(profileRef, () => setProfileOpen(false));
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const notificationRef = useRef<any>(null);
+  useClickOutside(notificationRef, () => setNotificationsOpen(false));
+
   const profileInitial = user?.email?.trim().charAt(0).toUpperCase() || "A";
   const platformIcon = {
     message: MessageCircle,
@@ -676,7 +686,7 @@ export function UploadLanding({
                   {profileInitial}
                 </button>
                 {profileOpen && (
-                  <div className="landing-profile-popover" role="menu">
+                  <div className="landing-profile-popover" role="menu" ref={profileRef}>
                     <div className="landing-profile-details">
                       <strong>Signed in</strong>
                       <span title={user.email ?? "Account"}>{user.email ?? "Account"}</span>
@@ -697,7 +707,7 @@ export function UploadLanding({
               </div>
             )}
             {notificationsOpen && (
-              <div className="landing-notification-popover" role="status">
+              <div className="landing-notification-popover" role="status" ref={notificationRef}>
                 <strong>You're all caught up</strong>
                 <span>New updates will appear here.</span>
               </div>

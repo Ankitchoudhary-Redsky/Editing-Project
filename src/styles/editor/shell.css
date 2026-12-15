@@ -45,7 +45,7 @@
 .topbar .preview-button:hover:not(:disabled) {
   color: #fff;
   background: #ffffff20;
-  border-color: #ffffff45;
+  border-color: #9a77df;
 }
 .topbar .icon-button {
   border-color: transparent;
@@ -132,7 +132,7 @@
   background: #f8faf8;
 }
 .feature-search:focus-within {
-  border-color: #91aa9d;
+  border-color: #9a77df;
   background: #fff;
   box-shadow: 0 0 0 3px #32745d12;
 }
@@ -413,7 +413,7 @@
 .panel-close:hover,
 .mini-button:hover,
 .layer-mini:hover {
-  border-color: #d8c9f5;
+  border-color: #9a77df;
   color: #6f4ba5;
   background: #f7f4fc;
   box-shadow: 0 3px 10px rgba(139, 92, 246, .08);
@@ -450,7 +450,7 @@
 }
 .preview-button:hover:not(:disabled) {
   background: #f7f9f7;
-  border-color: #bac9bf;
+  border-color: #9a77df;
 }
 .preview-button:disabled {
   opacity: 0.5;

@@ -17,7 +17,7 @@ export function useEditorProjectSettingsState() {
   const [isRenaming, setIsRenaming] = useState(false)
   const [previewUrl, setPreviewUrl] = useState('')
   const [previewOpen, setPreviewOpen] = useState(false)
-  const [previewMode, setPreviewMode] = useState<'image' | 'video'>('image')
+  const [previewMode, setPreviewMode] = useState<'image' | 'video' | 'animated'>('image')
   const [videoPreview, setVideoPreview] = useState<VideoPreviewData | null>(null)
   const [videoAudio, setVideoAudio] = useState<VideoAudioDraft>({
     music: { file: null, url: '', duration: 0 },

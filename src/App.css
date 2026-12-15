@@ -22,7 +22,7 @@
 }
 
 .editor-app select:hover {
-  border-color: #91b7a0;
+  border-color: #9a77df;
   background-color: #f8fbf9;
   box-shadow: 0 0 0 2px #edf4ef;
   cursor: pointer;
@@ -86,6 +86,19 @@
 }
 .chart-tabs button.active {
   color: var(--accent);
+}
+.chart-tabs button:hover:not(.active) {
+  color: #9a77df;
+  background: #faf8ff;
+}
+.chart-tabs button:hover:not(.active)::after {
+  position: absolute;
+  right: 12px;
+  bottom: -1px;
+  left: 12px;
+  height: 2px;
+  background: #c8b7ee;
+  content: "";
 }
 .chart-tabs button.active::after {
   position: absolute;
@@ -194,7 +207,7 @@
   cursor: pointer;
 }
 .chart-type-choice:hover:not(:disabled) {
-  border-color: #9ab9a5;
+  border-color: #9a77df;
   background: #f7faf7;
 }
 .chart-type-choice:disabled {
@@ -728,7 +741,7 @@
   cursor: pointer;
 }
 .chart-export-formats button:hover {
-  border-color: #9bb9a5;
+  border-color: #9a77df;
   background: #f6f9f6;
 }
 .chart-customize {
@@ -807,7 +820,7 @@
   justify-content: center;
   gap: 6px;
   padding: 0 6px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 4px;
   color: #68736c;
   background: transparent;
@@ -816,6 +829,14 @@
     11px "Avenir Next",
     "Segoe UI",
     sans-serif;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.signature-mode-tabs button:hover:not(.active) {
+  border-color: #c8b7ee;
+  background: #faf8ff;
+}
+.signature-mode-tabs button.active {
+  border-color: #9a77df;
 }
 .signature-mode-tabs button.active {
   color: #245c49;
@@ -880,7 +901,7 @@
 }
 .signature-style:hover,
 .signature-style.selected {
-  border-color: #77a98d;
+  border-color: #9a77df;
   background: #f3f8f4;
 }
 .signature-preview {
@@ -907,13 +928,46 @@
   display: flex;
   width: min(100%, 220px);
   min-height: 112px;
-  align-items: flex-start;
+  resize: vertical;
   padding: 17px;
+  border: 1px solid #9a77df;
+  border-radius: 3px;
+  outline: none;
   color: #343a35;
   background: #fff0a8;
   box-shadow: 2px 4px 10px rgba(24, 30, 25, 0.14);
   font-family: "Avenir Next", "Segoe UI", sans-serif;
   font-size: 13px;
+}
+
+.sticky-note-sample:focus {
+  border-color: #9a77df;
+}
+
+.sticky-note-color-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sticky-note-color-options button {
+  width: 25px;
+  height: 25px;
+  flex: 0 0 25px;
+  padding: 0;
+  border: 1px solid #dfe4e0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.sticky-note-color-options button[aria-pressed="true"] {
+  border-color: #9a77df;
+  box-shadow: 0 0 0 2px rgb(154 119 223 / 18%);
+}
+
+.sticky-note-color-options button:focus-visible {
+  outline: 2px solid #9a77df;
+  outline-offset: 2px;
 }
 
 .layer-check {
@@ -1072,7 +1126,7 @@
   cursor: pointer;
 }
 .upload-drop:hover {
-  border-color: #6ea88a;
+  border-color: #9a77df;
   background: #f2f8f4;
 }
 .upload-drop strong {
@@ -1194,7 +1248,7 @@
 .field-label select:focus,
 .field-label textarea:focus,
 .export-modal select:focus {
-  border-color: #77a98d;
+  border-color: #9a77df;
   box-shadow: 0 0 0 2px #e6f1ea;
 }
 .field-label input[type="number"] {
@@ -1246,7 +1300,7 @@
   cursor: pointer;
 }
 .preset-button:hover {
-  border-color: #acc8b6;
+  border-color: #9a77df;
   background: #f7faf7;
 }
 .preset-shape {
@@ -1496,7 +1550,7 @@
 }
 .frame-design-choice.selected,
 .grid-layout-choice.selected {
-  border-color: var(--accent);
+  border-color: #9a77df;
   box-shadow: inset 0 0 0 1px var(--accent);
   background: #f6faf7;
 }
@@ -1592,7 +1646,7 @@
   background: #fff;
 }
 .grid-cell-row.selected {
-  border-color: #93b69f;
+  border-color: #9a77df;
   background: #f5faf6;
 }
 .grid-cell-select {

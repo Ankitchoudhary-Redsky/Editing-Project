@@ -90,7 +90,7 @@
 }
 
 .music-back-button:hover {
-  border-color: #a8c2af;
+  border-color: #9a77df;
   background: #fff;
 }
 
@@ -424,10 +424,18 @@
   cursor: pointer;
 }
 
+.music-export-field input[type="file"]:hover {
+  border-color: #9a77df;
+}
+
+.music-export-field input[type="file"]::file-selector-button:hover {
+  border-color: #9a77df;
+}
+
 .music-export-field input[type="number"]:focus,
 .music-export-field input[type="file"]:focus {
-  border-color: #77a98d;
-  outline: 2px solid #e6f1ea;
+  border-color: #9a77df;
+  outline: 2px solid rgb(154 119 223 / 18%);
   outline-offset: 1px;
 }
 
@@ -470,6 +478,10 @@
   border: 1px solid #e2e9e3;
   border-radius: 6px;
   background: #f8faf8;
+}
+
+.music-segment-section:hover {
+  border-color: #9a77df;
 }
 
 .music-segment-heading,
@@ -712,7 +724,7 @@
 }
 
 .music-preview-actions button:hover:not(:disabled) {
-  border-color: #9ab8a2;
+  border-color: #9a77df;
   background: #f4f8f4;
 }
 
@@ -734,6 +746,10 @@
   border: 1px solid #e2e9e3;
   border-radius: 6px;
   background: #f8faf8;
+}
+
+.voice-over-section:hover {
+  border-color: #9a77df;
 }
 
 .voice-over-heading {
@@ -793,6 +809,10 @@
   font-size: 11px;
 }
 
+.voice-over-file input[type="file"]:hover {
+  border-color: #9a77df;
+}
+
 .voice-over-file input[type="file"]::file-selector-button {
   max-width: 100%;
   margin-right: 10px;
@@ -809,12 +829,12 @@
 }
 
 .voice-over-file input[type="file"]::file-selector-button:hover {
-  border-color: #a8c2af;
+  border-color: #9a77df;
   background: #edf4ee;
 }
 
 .voice-over-file input[type="file"]:focus-visible {
-  outline: 2px solid #438060;
+  outline: 2px solid rgb(154 119 223 / 18%);
   outline-offset: 2px;
 }
 
@@ -868,7 +888,7 @@
 }
 
 .voice-over-button:hover:not(:disabled) {
-  border-color: #9ab8a2;
+  border-color: #9a77df;
   background: #f0f6f1;
 }
 
@@ -888,7 +908,7 @@
 }
 
 .voice-over-button--record:hover:not(:disabled) {
-  border-color: #255843;
+  border-color: #9a77df;
   background: #255843;
 }
 

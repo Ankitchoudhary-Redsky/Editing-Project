@@ -2,10 +2,10 @@ import { useState } from 'react'
 import {
   Box,
   ChartNoAxesColumnIncreasing,
+  Frame,
   Grid2X2,
   Image,
   Music2,
-  PanelsTopLeft,
   PenLine,
   Shapes,
   Sparkles,
@@ -36,8 +36,8 @@ const destinations: ElementDestination[] = [
   { label: 'Videos', tool: 'video-upload', icon: Video, video: true },
   { label: 'Audio', tool: 'music', icon: Music2, audio: true },
   { label: 'Charts', tool: 'charts', icon: ChartNoAxesColumnIncreasing },
-  { label: 'Tables', tool: 'draw-remove', icon: Table2 },
-  { label: 'Frames', tool: 'frames-layout', icon: PanelsTopLeft },
+  { label: 'Tables', tool: 'table', icon: Table2 },
+  { label: 'Frames', tool: 'frames-layout', icon: Frame },
   { label: 'Grids', tool: 'grids-layout', icon: Grid2X2 },
   { label: '3D', tool: 'shapes', icon: Box, mode: '3d' },
 ]

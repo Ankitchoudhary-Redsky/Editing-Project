@@ -7,6 +7,7 @@ import { AdjustmentsPanel } from './AdjustmentsPanel'
 import { AnimatePanel } from './AnimatePanel'
 import { FiltersPanel } from './FiltersPanel'
 import { ShadowPanel } from './ShadowPanel'
+import { SeeMoreButton } from './SeeMoreButton'
 
 type EditImageSidebarProps = {
   onClose: () => void
@@ -20,18 +21,25 @@ const adjustmentControls: { key: keyof AdvancedImageAdjustments; label: string; 
   { key: 'shadows', label: 'Shadows', min: -100, max: 100 },
 ]
 
-const effects: { label: string; preview: string; values: Partial<AdvancedImageAdjustments> }[] = [
+type EffectPreset = {
+  label: string
+  preview: string
+  values: Partial<AdvancedImageAdjustments>
+  adjustments?: { brightness: number; contrast: number; saturation: number }
+}
+
+const effects: EffectPreset[] = [
   { label: 'Warm glow', preview: 'sepia(.4) saturate(1.25)', values: { temperature: 38, highlights: 22 } },
   { label: 'Cool fade', preview: 'hue-rotate(18deg) saturate(.8)', values: { temperature: -35, tint: -14, highlights: 20 } },
   { label: 'Soft focus', preview: 'blur(1px) brightness(1.08)', values: { blur: 20, highlights: 14 } },
-  { label: 'Matte', preview: 'contrast(.82) saturate(.82)', values: { shadows: 24, highlights: -12 } },
+  { label: 'Matte', preview: 'contrast(.82) saturate(.82)', values: { shadows: 8, highlights: 6 }, adjustments: { brightness: 2, contrast: -18, saturation: -18 } },
 ]
 
 const moreEffects: typeof effects = [
   { label: 'Rose light', preview: 'sepia(.2) hue-rotate(300deg) saturate(1.2)', values: { tint: 34, temperature: 18, highlights: 12 } },
-  { label: 'Deep contrast', preview: 'contrast(1.35) saturate(1.1)', values: { highlights: -26, shadows: -22 } },
+  { label: 'Deep contrast', preview: 'contrast(1.35) saturate(1.1)', values: { highlights: 10, shadows: 8 }, adjustments: { brightness: 0, contrast: 28, saturation: 12 } },
   { label: 'Dreamy', preview: 'brightness(1.12) saturate(.75) blur(.4px)', values: { blur: 9, highlights: 26, shadows: 14 } },
-  { label: 'Night cool', preview: 'hue-rotate(22deg) contrast(1.15)', values: { temperature: -24, tint: -18, shadows: -20 } },
+  { label: 'Night cool', preview: 'hue-rotate(22deg) contrast(1.15)', values: { temperature: -12, tint: -8, shadows: 4 }, adjustments: { brightness: -4, contrast: 12, saturation: -10 } },
 ]
 
 function readAdvancedValues(image: FabricImage | null): AdvancedImageAdjustments {
@@ -48,6 +56,9 @@ export function EditImageSidebar({ onClose }: EditImageSidebarProps) {
   const element = selectedImage?.getElement()
   const thumbnail = element && 'src' in element ? element.src || canvas.imageThumbnail : canvas.imageThumbnail
   const [advancedValues, setAdvancedValues] = useState<AdvancedImageAdjustments>(() => readAdvancedValues(selectedImage))
+  const [showAllEffects, setShowAllEffects] = useState(false)
+  const allEffects = [...effects, ...moreEffects]
+  const visibleEffects = showAllEffects ? allEffects : allEffects.slice(0, 4)
 
   const updateAdvanced = (key: keyof AdvancedImageAdjustments, value: number) => {
     setAdvancedValues((current) => ({ ...current, [key]: value }))
@@ -58,15 +69,20 @@ export function EditImageSidebar({ onClose }: EditImageSidebarProps) {
     adjustments.finishPreview(adjustments.brightness, adjustments.contrast, adjustments.saturation)
   }
 
-  const applyEffect = (preset: typeof effects[number]) => {
+    const applyEffect = (preset: EffectPreset) => {
     adjustments.beginPreview()
     for (const key of Object.keys(defaultAdvancedImageAdjustments) as (keyof AdvancedImageAdjustments)[]) {
       updateAdvanced(key, preset.values[key] ?? 0)
     }
-    finishAdjustmentPreview()
+    const presetAdjustments = preset.adjustments ?? { brightness: 0, contrast: 0, saturation: 0 }
+    adjustments.finishPreview(
+      presetAdjustments.brightness,
+      presetAdjustments.contrast,
+      presetAdjustments.saturation,
+    )
   }
 
-  const renderEffects = (presets: typeof effects, section: string) => (
+  const renderEffects = (presets: EffectPreset[], section: string) => (
     <div className="edit-image-effect-grid" role="group" aria-label={section}>
       {presets.map((preset) => (
         <button className="edit-image-effect" key={preset.label} type="button" disabled={!selectedImage} onClick={() => applyEffect(preset)}>
@@ -124,16 +140,18 @@ export function EditImageSidebar({ onClose }: EditImageSidebarProps) {
         </section>
         <section className="edit-image-section">
           <div className="edit-image-section-heading"><h4>Effects</h4></div>
-          {renderEffects(effects, 'Image effects')}
+          {allEffects.length > 4 && (
+            <SeeMoreButton
+              expanded={showAllEffects}
+              onClick={() => setShowAllEffects((expanded) => !expanded)}
+            />
+          )}
+          {renderEffects(visibleEffects, 'Image effects')}
+          <button type="button" className="secondary-button full-button edit-image-reset" onClick={adjustments.reset}>Reset adjustments</button>
         </section>
         <section className="edit-image-section">
           <div className="edit-image-section-heading"><h4>Animations</h4></div>
           <AnimatePanel />
-        </section>
-        <section className="edit-image-section">
-          <div className="edit-image-section-heading"><h4>More effects</h4></div>
-          {renderEffects(moreEffects, 'More image effects')}
-          <button type="button" className="secondary-button full-button" onClick={adjustments.reset}>Reset adjustments</button>
         </section>
       </div>
     </aside>

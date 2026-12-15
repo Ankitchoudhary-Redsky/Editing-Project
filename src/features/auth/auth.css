@@ -282,7 +282,7 @@
 }
 
 .auth-google-button:hover:not(:disabled) {
-  border-color: #c5b1ef;
+  border-color: #9a77df;
   background: #fff;
   transform: translateY(-1px);
 }
@@ -338,7 +338,7 @@
 }
 
 .auth-provider-button:hover:not(:disabled) {
-  border-color: #c8b7ee;
+  border-color: #9a77df;
   background: #fdfcff;
   box-shadow: 0 5px 14px rgba(76, 16, 239, 0.07);
   transform: translateY(-1px);
@@ -387,6 +387,20 @@
   color: var(--auth-ink);
   background: transparent;
   font-size: 12px;
+}
+
+.auth-field > input {
+  height: 47px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--auth-line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.auth-field > input:focus {
+  border-color: #9a77df;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.12);
 }
 
 .auth-input-wrap {

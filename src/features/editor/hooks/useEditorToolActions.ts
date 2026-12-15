@@ -2,7 +2,7 @@ import { FabricImage } from 'fabric'
 import { useCallback, useEffect, useRef } from 'react'
 import type { EditorTool, FilterId, UseEditorToolActionsOptions } from '../model/types'
 import { applyImageAdjustments, defaultAdvancedImageAdjustments, type AdvancedImageAdjustments } from '../operations/imageAdjustments'
-import { createEditorPreview, downloadEditorImage } from '../operations/editorExport'
+import { downloadEditorImage } from '../operations/editorExport'
 import { exportAnimatedCanvas } from '../operations/animatedExport'
 import { drawProjectWatermark } from '../operations/projectWatermark'
 
@@ -58,6 +58,7 @@ export function useEditorToolActions({
 }: UseEditorToolActionsOptions) {
   const adjustmentPreviewRef = useRef(false)
   const adjustmentFrameRef = useRef<number | null>(null)
+  const previewObjectUrlRef = useRef<string | null>(null)
   const pendingAdjustmentsRef = useRef<[number, number, number] | null>(null)
   const getSelectedImage = useCallback(() => {
     if (selectedObject instanceof FabricImage && selectedObject.get('name') !== '__pixel_studio_background_image__') {
@@ -108,6 +109,7 @@ export function useEditorToolActions({
 
   useEffect(() => () => {
     if (adjustmentFrameRef.current !== null) cancelAnimationFrame(adjustmentFrameRef.current)
+    if (previewObjectUrlRef.current) URL.revokeObjectURL(previewObjectUrlRef.current)
   }, [])
 
   const setActiveEditorTool = useCallback((tool: EditorTool) => {
@@ -256,9 +258,28 @@ export function useEditorToolActions({
   const openPreview = async () => {
     const canvas = canvasRef.current
     if (!canvas) return
-    setPreviewUrl(await createEditorPreview(canvas, exportWatermark))
+
+    if (previewObjectUrlRef.current) {
+      URL.revokeObjectURL(previewObjectUrlRef.current)
+      previewObjectUrlRef.current = null
+    }
+
+    const immediateUrl = canvas.toCanvasElement(1).toDataURL('image/png')
+
+    setPreviewUrl(immediateUrl)
     setPreviewMode(videoPreview?.audioUrl ? 'video' : 'image')
     setPreviewOpen(true)
+
+    const hasAnimations = canvas.getObjects().some((object) => {
+      const textAnimation = object.get('textAnimation')
+      return (textAnimation && textAnimation !== 'none') || Boolean(object.get('stickerAnimationId'))
+    })
+
+    if (!hasAnimations) return
+
+    restartAnimations()
+    setPreviewMode('animated')
+    setPreviewUrl(immediateUrl)
   }
 
   const downloadDesign = async () => {

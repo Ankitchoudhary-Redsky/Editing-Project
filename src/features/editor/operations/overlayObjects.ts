@@ -11,7 +11,7 @@ export const signatureStyles = [
   { id: 'formal', label: 'Formal', fontFamily: 'Calibri', fontStyle: 'italic', fontWeight: 'normal' },
 ] as const
 
-const stickyNoteColors = ['#fff0a8', '#ffd6c9', '#d8f0d2', '#d7eaff', '#f4dafa', '#ffe1a8']
+export const STICKY_NOTE_COLORS = ['#fff0a8', '#ffd6c9', '#d8f0d2', '#d7eaff', '#f4dafa', '#ffe1a8'] as const
 export const STICKY_NOTE_MIN_HEIGHT = 112
 
 export function createSignatureObject(
@@ -41,9 +41,12 @@ export function createSignatureObject(
   return signature
 }
 
-export function createStickyNoteObject(canvas: Canvas) {
-  const color = stickyNoteColors[Math.floor(Math.random() * stickyNoteColors.length)]
-  const note = new Textbox('Write a note...', {
+export function createStickyNoteObject(
+  canvas: Canvas,
+  value = 'Write a note...',
+  color = STICKY_NOTE_COLORS[Math.floor(Math.random() * STICKY_NOTE_COLORS.length)],
+) {
+  const note = new Textbox(value, {
     left: canvas.getWidth() * 0.2,
     top: canvas.getHeight() * 0.25,
     width: Math.min(220, canvas.getWidth() * 0.45),

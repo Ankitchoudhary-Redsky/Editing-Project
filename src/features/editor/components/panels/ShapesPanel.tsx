@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FabricImage, type Canvas as FabricCanvas } from 'fabric'
 import {
-  ArrowRight, Circle, FileImage, ImagePlus, Minus, MousePointer2, Heart, Cross,
-  Pentagon, Shapes, Spline, Square, Star, Trash2, Type, Triangle, TriangleRight,
+  ArrowRight, Circle, FileImage, Minus, MousePointer2, Heart, Cross,
+  Pentagon, Shapes, Spline, Square, Star, Trash2, Triangle, TriangleRight,
   Diamond, Hexagon, Octagon, MoveHorizontal, X, ChevronRight, MessageSquare, Cloud,
   Disc, RotateCcw,
 } from 'lucide-react'
@@ -173,9 +173,6 @@ export function ShapesPanel() {
     }
   }
 
-  const imageInputRef = useRef<HTMLInputElement>(null)
-  const selectedShapeName = String(shapes.selected?.get('name') ?? '').toLowerCase()
-  const canAddImage = shapes.isSelectedShape && !/^line|^arrow/.test(selectedShapeName)
   const backgroundLayer = canvas.objects.find((object) => object.get('name') === BACKGROUND_IMAGE_NAME)
   return (
     <div className="panel-content">
@@ -193,17 +190,6 @@ export function ShapesPanel() {
           Select and move background
         </button>
       )}
-      <input
-        ref={imageInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        hidden
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0]
-          if (file) void shapes.addImage(file)
-          event.currentTarget.value = ''
-        }}
-      />
       <fieldset className="panel-control-group" disabled={!canvas.hasDocument}>
         {mode === '2d' ? <>
         {shapeChoices.map(({ label, choices }) => {
@@ -327,10 +313,6 @@ export function ShapesPanel() {
           />
         </label>
         {shapes.isSelectedShape && <>
-          <div className="shape-content-actions">
-            <button type="button" className="secondary-button" onClick={shapes.addText}><Type size={15} /> Add text</button>
-            <button type="button" className="secondary-button" disabled={!canAddImage} onClick={() => imageInputRef.current?.click()}><ImagePlus size={15} /> Add image</button>
-          </div>
           <div className="object-actions"><button className="secondary-button" onClick={() => void shapes.duplicate()}><FileImage size={15} /> Duplicate</button><button className="secondary-button danger-action" onClick={shapes.delete}><Trash2 size={15} /> Delete</button></div>
         </>}
         </> : <section className="three-d-shapes-section">

@@ -1,14 +1,42 @@
 import { ArrowLeft, Download, FileImage, Play, X } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useEditor } from "../EditorContext";
 import { editorHeadings } from "../model/editorCopy";
 import { VideoPreviewPlayer } from "./videoExport/VideoPreviewPlayer";
 import { formatTime as formatPreviewTime } from "./videoExport/videoExportUtils";
 
 export function PreviewDialog() {
-  const { project, canvas, preview } = useEditor();
+  const { project, canvas, fabricCanvas, preview } = useEditor();
+  const animatedCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    if (!preview.open || preview.mode !== "animated" || !fabricCanvas) return;
+
+    const previewCanvas = animatedCanvasRef.current;
+    if (!previewCanvas) return;
+
+    const sourceWidth = fabricCanvas.getWidth();
+    const sourceHeight = fabricCanvas.getHeight();
+    const previewScale = Math.min(1, 800 / Math.max(sourceWidth, sourceHeight));
+    previewCanvas.width = Math.max(1, Math.round(sourceWidth * previewScale));
+    previewCanvas.height = Math.max(1, Math.round(sourceHeight * previewScale));
+    const context = previewCanvas.getContext("2d");
+    if (!context) return;
+
+    let frameId = 0;
+    const copyFrame = () => {
+      context.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+      context.drawImage(fabricCanvas.lowerCanvasEl, 0, 0, previewCanvas.width, previewCanvas.height);
+      frameId = requestAnimationFrame(copyFrame);
+    };
+
+    frameId = requestAnimationFrame(copyFrame);
+    return () => cancelAnimationFrame(frameId);
+  }, [fabricCanvas, preview.mode, preview.open]);
 
   if (!preview.open) return null;
   const isVideoPreview = preview.mode === "video";
+  const isAnimatedPreview = preview.mode === "animated";
   const video = preview.video;
 
   return (
@@ -39,7 +67,15 @@ export function PreviewDialog() {
             <X size={19} />
           </button>
         </header>
-        {isVideoPreview ? (
+        {isAnimatedPreview ? (
+          <div className="preview-stage animated-preview-stage">
+            <canvas
+              ref={animatedCanvasRef}
+              className="preview-animated-canvas"
+              aria-label="Animated canvas preview"
+            />
+          </div>
+        ) : isVideoPreview ? (
           <div className="preview-stage video-preview-stage">
             <div className="preview-video-frame">
               {video?.imageUrl && (

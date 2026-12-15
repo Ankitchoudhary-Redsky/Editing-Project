@@ -91,7 +91,7 @@
 }
 
 .landing-account-email:hover {
-  border-color: #ded5f6;
+  border-color: #9a77df;
   color: #4c10ef;
   background: #f7f3ff;
   box-shadow: 0 4px 12px rgba(76, 16, 239, .08);
@@ -354,6 +354,7 @@
   gap: 20px;
   overflow: visible;
   padding: 0 0 10px;
+  scroll-margin-top: 64px;
 }
 
 .new-home-hero {
@@ -363,7 +364,8 @@
   align-items: flex-start;
   justify-content: center;
   overflow: hidden;
-  padding: 25px 9% 20px;
+  padding: 25px 12px 20px;
+  scroll-margin-top: 64px;
   border-radius: 20px;
   background:
     radial-gradient(ellipse at 63% -20%, #ffffff66 0 33%, transparent 34%),
@@ -434,7 +436,7 @@
 }
 
 .new-home-search:focus-within {
-  border-color: #9c79f4;
+  border-color: #9a77df;
   box-shadow: 0 0 0 3px #8f5cf61c;
 }
 
@@ -692,7 +694,7 @@
 
 .new-canvas-picker .social-platform-card:hover {
   transform: translateY(-2px);
-  border-color: #c8b7f3;
+  border-color: #9a77df;
   box-shadow: 0 7px 15px #27124f12;
 }
 
@@ -828,7 +830,7 @@
 }
 
 .orientation-control button.active {
-  border-color: #8d5af6;
+  border-color: #9a77df;
   color: #5c24d9;
   background: #fff;
   box-shadow: 0 1px 5px #33205c16;
@@ -931,13 +933,13 @@
 }
 
 .home-template-filters button:hover {
-  border-color: #c9b8f1;
+  border-color: #9a77df;
   color: #6337d4;
   background: #f7f3ff;
 }
 
 .home-template-filters button.active {
-  border-color: #7045de;
+  border-color: #9a77df;
   color: #fff;
   background: #7045de;
   box-shadow: 0 3px 9px rgb(112 69 222 / 20%);
@@ -986,7 +988,7 @@
 
 .new-home-recents .home-recent-card:hover {
   transform: translateY(-3px);
-  border-color: #bda9ee;
+  border-color: #9a77df;
   box-shadow: 0 9px 22px rgb(87 57 164 / 13%);
 }
 
@@ -1113,7 +1115,7 @@
 }
 
 .home-recent-edit:hover:not(:disabled) {
-  border-color: #7045de;
+  border-color: #9a77df;
   color: #fff;
   background: #7045de;
 }
@@ -1207,8 +1209,8 @@
   .new-home-hero {
     min-height: 225px;
     flex-basis: 225px;
-    padding-right: 5%;
-    padding-left: 6%;
+    padding-right: 12px;
+    padding-left: 12px;
   }
 
   .new-home-hero-copy {

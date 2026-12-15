@@ -26,7 +26,7 @@
 }
 
 .filter-card.selected {
-  border: 2px solid var(--accent-color, #7057e8);
+  border: 2px solid #9a77df;
   padding: 4px;
 }
 
@@ -108,7 +108,7 @@
 }
 .retouch-brush-option:hover,
 .retouch-brush-option.selected {
-  border-color: #d3e4d8;
+  border-color: #9a77df;
   color: var(--accent-dark);
   background: var(--accent-pale);
 }

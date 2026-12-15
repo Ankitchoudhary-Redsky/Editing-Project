@@ -534,3 +534,16 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
 }
+.animated-preview-stage {
+  overflow: hidden;
+}
+.preview-animated-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: min(62vh, 720px);
+  width: auto;
+  height: auto;
+  border-radius: 4px;
+  background: #fff;
+  object-fit: contain;
+}
