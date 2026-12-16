@@ -8,9 +8,11 @@ import { AnimatePanel } from './AnimatePanel'
 import { FiltersPanel } from './FiltersPanel'
 import { ShadowPanel } from './ShadowPanel'
 import { SeeMoreButton } from './SeeMoreButton'
+import { ColourSidebar } from './ColourSidebar'
 
 type EditImageSidebarProps = {
   onClose: () => void
+  mode?: 'edit' | 'colour'
 }
 
 const adjustmentControls: { key: keyof AdvancedImageAdjustments; label: string; min: number; max: number }[] = [
@@ -50,7 +52,7 @@ function readAdvancedValues(image: FabricImage | null): AdvancedImageAdjustments
   return { ...defaultAdvancedImageAdjustments, ...advanced }
 }
 
-export function EditImageSidebar({ onClose }: EditImageSidebarProps) {
+export function EditImageSidebar({ onClose, mode = 'edit' }: EditImageSidebarProps) {
   const { canvas, adjustments } = useEditor()
   const selectedImage = canvas.selected instanceof FabricImage ? canvas.selected : null
   const element = selectedImage?.getElement()
@@ -96,6 +98,8 @@ export function EditImageSidebar({ onClose }: EditImageSidebarProps) {
   )
 
   if (!selectedImage) return null
+
+  if (mode === 'colour') return <ColourSidebar onClose={onClose} />
 
   return (
     <aside className="tool-panel edit-image-sidebar" aria-label="Edit image">

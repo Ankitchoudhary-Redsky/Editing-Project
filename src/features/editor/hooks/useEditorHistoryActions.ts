@@ -41,6 +41,9 @@ export function useEditorHistoryActions({
       if (canvasRef.current !== canvas) return
       suppressHistoryRef.current = true
       try {
+        const activeObject = canvas.getActiveObject()
+        const activeObjectIndex = activeObject ? canvas.getObjects().indexOf(activeObject) : -1
+        const activeObjectName = activeObject?.get('name')
         const snapshot = JSON.parse(serializedSnapshot) as EditorSnapshot
         const width = Number(snapshot.width) || DEFAULT_PAGE_WIDTH
         const height = Number(snapshot.height) || DEFAULT_PAGE_HEIGHT
@@ -52,6 +55,17 @@ export function useEditorHistoryActions({
           fitBaseImageInsideCanvas(canvas, width, height)
         restoreTables(canvas)
         void restartAnimatedStickers(canvas)
+
+        const restoredObjects = canvas.getObjects()
+        const restoredSelection = (activeObjectName
+          ? restoredObjects.find((object) => object.get('name') === activeObjectName)
+          : null)
+          ?? (activeObjectIndex >= 0 ? restoredObjects[activeObjectIndex] : null)
+        if (restoredSelection) {
+          canvas.setActiveObject(restoredSelection)
+        } else {
+          canvas.discardActiveObject()
+        }
         canvas.requestRenderAll()
 
         setDimensions({ width, height })

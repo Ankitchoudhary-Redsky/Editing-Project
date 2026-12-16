@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useEditor } from "../EditorContext";
 import { sidebarCategories } from "../model/sidebarCategories";
 import type { SidebarCategoryId } from "../model/sidebarCategories";
-import { Layers3, LogOut } from "lucide-react";
+import { House, Layers3, LogOut } from "lucide-react";
 import { useAuth } from "../../auth/authContext";
 
 type ToolRailProps = {
@@ -11,9 +11,17 @@ type ToolRailProps = {
 };
 
 export function ToolRail({ activeCategory, setActiveCategory }: ToolRailProps) {
-  const { tools, editorMode } = useEditor();
+  const { tools, editorMode, pages, collaboration } = useEditor();
   const { signOut } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
+
+  const handleHome = async () => {
+    setActiveCategory(null);
+    await collaboration.prepareForImageUpload();
+    tools.deleteImage();
+    pages.setActiveId(null);
+    pages.setItems([]);
+  };
 
   const handleSignOut = async () => {
     setSigningOut(true);
@@ -27,6 +35,16 @@ export function ToolRail({ activeCategory, setActiveCategory }: ToolRailProps) {
 
   return (
     <nav className="tool-rail" aria-label="Design categories">
+      <button
+        type="button"
+        className="rail-tool rail-home"
+        onClick={() => void handleHome()}
+        title="Home"
+        aria-label="Home"
+      >
+        <House size={19} strokeWidth={1.8} />
+        <span>Home</span>
+      </button>
       {sidebarCategories.filter(({ id }) => id !== "apps").map(({ id, label, icon: Icon, tools: categoryTools }) => (
         <button
           key={id}

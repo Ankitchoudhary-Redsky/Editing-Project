@@ -14,20 +14,21 @@ import {
   UnlockKeyhole,
   Upload,
   Copy, CopyPlus, Rotate3D, RotateCcw, RotateCw,
-  Ellipsis, AlignLeft, AlignCenter, AlignRight, Bold, Italic, Underline, Strikethrough, Minus, Plus, Download, Link2, LoaderCircle,
-  ExternalLink, MessageSquare, Layers3, ChevronRight, Clipboard, ClipboardPaste,
+   Ellipsis, AlignLeft, AlignCenter, AlignRight, Bold, Italic, Underline, Strikethrough, Minus, Plus, Download, Link2, LoaderCircle, Search, Camera, MessageCircle, CirclePlay, AtSign, UsersRound, BriefcaseBusiness, ChevronLeft,
+  ExternalLink, MessageSquare, Layers3, ChevronRight, ChevronDown, Clipboard, ClipboardPaste,
   Paintbrush as PaintbrushIcon, BookmarkPlus, Crop, FlipHorizontal2,
-  FlipVertical2, SlidersHorizontal, ChartNoAxesColumnIncreasing, Replace, Sparkles,
+  FlipVertical2, SlidersHorizontal, ChartNoAxesColumnIncreasing, Replace, Sparkles, Palette,
 } from "lucide-react";
 import { createPortal } from 'react-dom'
 import type { DragEvent, PointerEvent as ReactPointerEvent, ReactNode, Ref } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { controlsUtils, FabricImage, filters, StaticCanvas, Point, util, type FabricObject, type Transform } from 'fabric'
+import { controlsUtils, FabricImage, StaticCanvas, Point, util, type FabricObject, type Transform } from 'fabric'
 import { UploadLanding } from "./UploadLanding";
 import { useEditor } from '../EditorContext'
 import { useTemplateFeature } from '../../templates/components/TemplateFeatureContext'
 import { BACKGROUND_IMAGE_NAME, BASE_IMAGE_PROPERTY, DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH, isDrawingLayerName, resolveImageSourceToken, shapeNames, textFontFamilies } from '../model/constants'
 import { objectName } from '../model/objectName'
+import { SOCIAL_CANVAS_PRESETS, SOCIAL_PLATFORMS, type SocialPlatformId } from '../model/socialCanvasPresets'
 import type { CanvasSurfaceProps, DrawingMode, EditorTool, ShapeKind } from '../model/types'
 import { buildShapeObject } from '../operations/shapeObjects'
 import { getThreeDRotation, isThreeDRotatable, updateThreeDRotation } from '../operations/threeDShapes'
@@ -46,6 +47,7 @@ type EditorWorkspaceProps = {
   registerWorkspaceOpener: (opener: (workspaceId: string) => Promise<void>) => void
   activateToolPanel: (tool: EditorTool) => void
   onEditImage: () => void
+  onOpenColour: () => void
   onOpenBackground: () => void
 }
 
@@ -233,6 +235,7 @@ export function EditorWorkspace({
   registerWorkspaceOpener,
   activateToolPanel,
   onEditImage,
+  onOpenColour,
   onOpenBackground,
 }: EditorWorkspaceProps & { historyVersion: number }) {
   const { setSaveDialogOpen } = useTemplateFeature()
@@ -287,7 +290,11 @@ export function EditorWorkspace({
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const [showFullScreen, setShowFullScreen] = useState(false);
-  const [imageTintColor, setImageTintColor] = useState('#e84a5f')
+  const [pageSizeMenu, setPageSizeMenu] = useState<{ left: number; top: number; maxHeight: number } | null>(null)
+  const [pageSizeSearch, setPageSizeSearch] = useState('')
+  const [pageSizePlatformId, setPageSizePlatformId] = useState<SocialPlatformId | null>(null)
+  const pageSizeMenuRef = useRef<HTMLDivElement | null>(null)
+  const pageSizeTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [flipMenuPosition, setFlipMenuPosition] = useState<{ left: number; top: number } | null>(null)
   const flipButtonRef = useRef<HTMLButtonElement | null>(null)
   const flipMenuRef = useRef<HTMLDivElement | null>(null)
@@ -361,10 +368,14 @@ export function EditorWorkspace({
   const pageUploadInputsRef = useRef(new Map<number, HTMLInputElement>())
   const firstPageUploadInputRef = useRef<HTMLInputElement | null>(null)
   const thumbnailElementsRef = useRef(new Map<number | null, HTMLElement>())
+
   const pageUploadVersionsRef = useRef(new Map<number, number>())
   const pageObjectUrlsRef = useRef(new Set<string>())
   const stageScrollRef = useRef<HTMLDivElement | null>(null)
   const thumbnailStripRef = useRef<HTMLDivElement | null>(null)
+  const pageWheelNavigationRef = useRef(false)
+  const pageWheelDeltaRef = useRef(0)
+  const pageWheelIdleTimeoutRef = useRef<number | null>(null)
   const canvasSurfaceRef = useRef<HTMLDivElement | null>(null)
   const pendingPageScrollRef = useRef<number | null>(null)
   const pendingPageSelectRef = useRef<number | null>(null)
@@ -411,14 +422,18 @@ export function EditorWorkspace({
   const currentZoom = canvas.zoom;
   const setZoom = canvas.setZoom;
 
-  const ensurePageDocument = useCallback(async (pageId: number, name: string) => {
+  const ensurePageDocument = useCallback(async (pageId: number, name: string, width?: number, height?: number) => {
     const existingPage = addedPages.find((page) => page.id === pageId)
     if (existingPage?.documentId) return existingPage.documentId
     let pending = pageDocumentPromisesRef.current.get(pageId)
     if (!pending) {
       if (!collaboration.enabled) return undefined
-      pending = createPageDocument(name, DEFAULT_PAGE_WIDTH, DEFAULT_PAGE_HEIGHT)
-        .then((document) => document.id)
+  pending = createPageDocument(
+        name,
+        width ?? existingPage?.width ?? DEFAULT_PAGE_WIDTH,
+        height ?? existingPage?.height ?? DEFAULT_PAGE_HEIGHT,
+      )
+       .then((document) => document.id)
       pageDocumentPromisesRef.current.set(pageId, pending)
       void pending.then((documentId) => {
         setAddedPages((pages) => pages.map((page) => page.id === pageId
@@ -2043,12 +2058,17 @@ export function EditorWorkspace({
     nextPageIdRef.current += 1
     pendingPageScrollRef.current = pageId
     pendingPageSelectRef.current = pageId
+     const activePage = activePageId === null
+      ? undefined
+      : addedPages.find((page) => page.id === activePageId)
+    const width = canvas.dimensions.width || activePage?.width || DEFAULT_PAGE_WIDTH
+    const height = canvas.dimensions.height || activePage?.height || DEFAULT_PAGE_HEIGHT
     setAddedPages((pages) => [...pages, {
       id: pageId,
-      width: canvas.dimensions.width,
-      height: canvas.dimensions.height,
+      width,
+      height,
     }])
-    void ensurePageDocument(pageId, `Page ${pageId}`)
+    void ensurePageDocument(pageId, `Page ${pageId}`, width, height)
   }
 
   const createBlankPage = useCallback(async (width: number, height: number, name: string) => {
@@ -2106,6 +2126,72 @@ export function EditorWorkspace({
     }
     return true
   }, [activePageId, collaboration.enabled, createPageDocument, getPageSnapshot, saveActivePage, setAddedPages, tools])
+
+  const openPageSizeMenu = () => {
+    const trigger = pageSizeTriggerRef.current
+    if (!trigger) return
+    if (pageSizeMenu) {
+      setPageSizeMenu(null)
+      return
+    }
+    setPageSizePlatformId(null)
+    setPageSizeSearch('')
+    const bounds = trigger.getBoundingClientRect()
+    const width = Math.min(320, window.innerWidth - 24)
+    const maxHeight = Math.min(360, Math.max(160, bounds.top - 24))
+    setPageSizeMenu({
+      left: Math.max(12, Math.min(window.innerWidth - width - 12, bounds.right - width)),
+      top: Math.max(12, bounds.top - maxHeight - 8),
+      maxHeight,
+    })
+  }
+
+  const createPresetPage = (preset: typeof SOCIAL_CANVAS_PRESETS[number]) => {
+    setPageSizeMenu(null)
+    const platformName = SOCIAL_PLATFORMS.find((platform) => platform.id === preset.platformId)?.name ?? preset.platformId
+    const presetName = preset.name.toLowerCase().startsWith(`${platformName.toLowerCase()} `)
+      ? preset.name.slice(platformName.length).trim()
+      : preset.name
+    void createBlankPage(preset.width, preset.height, `${platformName} ${presetName}`).then((created) => {
+      if (!created) tools.setNotice(`The ${platformName} page could not be created.`)
+    })
+  }
+
+  const pageSizePlatformIcons = {
+    message: MessageCircle,
+    camera: Camera,
+    play: CirclePlay,
+    at: AtSign,
+    users: UsersRound,
+    briefcase: BriefcaseBusiness,
+  }
+  const selectedPageSizePlatform = SOCIAL_PLATFORMS.find((platform) => platform.id === pageSizePlatformId)
+  const matchingPageSizePresets = SOCIAL_CANVAS_PRESETS.filter((preset) =>
+    preset.platformId === pageSizePlatformId &&
+    `${preset.name} ${preset.category} ${preset.width} ${preset.height}`
+      .toLowerCase()
+      .includes(pageSizeSearch.trim().toLowerCase()),
+  )
+
+  useEffect(() => {
+    if (!pageSizeMenu) return
+    const dismissMenu = (event: PointerEvent) => {
+      const target = event.target as Node
+      if (!pageSizeMenuRef.current?.contains(target) && !pageSizeTriggerRef.current?.contains(target)) {
+        setPageSizeMenu(null)
+      }
+    }
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPageSizeMenu(null)
+    }
+    document.addEventListener('pointerdown', dismissMenu)
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissMenu)
+      document.removeEventListener('keydown', dismissOnEscape)
+    }
+  }, [pageSizeMenu])
+
 
   const duplicatePage = (sourcePageId: number |null=activePageId) => {
     if (activePageId === sourcePageId ) saveActivePage()
@@ -2557,9 +2643,71 @@ export function EditorWorkspace({
   ]
   if (!orderedPageIds.includes(null)) orderedPageIds.unshift(null)
 
+      useEffect(() => {
+    const stage = stageScrollRef.current
+    if (!stage) return
+
+    const handlePageWheelNavigation = (event: WheelEvent) => {
+      if (
+        editorMode.active !== 'image' ||
+        event.ctrlKey ||
+        event.metaKey ||
+        Math.abs(event.deltaY) <= Math.abs(event.deltaX)
+      ) return
+
+      const target = event.target
+      if (target instanceof Element && target.closest('button, input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+
+      const deltaY = event.deltaMode === 1
+        ? event.deltaY * 16
+        : event.deltaMode === 2
+          ? event.deltaY * stage.clientHeight
+          : event.deltaY
+      if (!deltaY) return
+
+      const currentIndex = orderedPageIds.indexOf(activePageId)
+      const nextIndex = currentIndex + (deltaY > 0 ? 1 : -1)
+      if (currentIndex < 0 || nextIndex < 0 || nextIndex >= orderedPageIds.length) return
+
+      event.preventDefault()
+      if (pageWheelIdleTimeoutRef.current !== null) {
+        window.clearTimeout(pageWheelIdleTimeoutRef.current)
+      }
+      pageWheelIdleTimeoutRef.current = window.setTimeout(() => {
+        pageWheelDeltaRef.current = 0
+        pageWheelIdleTimeoutRef.current = null
+      }, 180)
+
+      if (pageWheelNavigationRef.current || pagesSwitching) return
+      pageWheelDeltaRef.current += deltaY
+      if (Math.abs(pageWheelDeltaRef.current) < 40) return
+
+      pageWheelNavigationRef.current = true
+      pageWheelDeltaRef.current = 0
+      void activatePage(orderedPageIds[nextIndex])
+        .catch((error: unknown) => {
+          tools.setNotice(error instanceof Error ? error.message : 'The page could not be opened.')
+        })
+        .finally(() => {
+          window.setTimeout(() => {
+            pageWheelNavigationRef.current = false
+          }, 300)
+        })
+    }
+
+    stage.addEventListener('wheel', handlePageWheelNavigation, { passive: false })
+    return () => stage.removeEventListener('wheel', handlePageWheelNavigation)
+  }, [activePageId, activatePage, editorMode.active, orderedPageIds, pagesSwitching, tools])
+
+  useEffect(() => () => {
+    if (pageWheelIdleTimeoutRef.current !== null) {
+      window.clearTimeout(pageWheelIdleTimeoutRef.current)
+    }
+  }, [])
+
   useEffect(() => {
     registerPageActions({
-      replace: (pageId) => pageUploadInputsRef.current.get(pageId)?.click(),
+      replace: (pageId) => pageUploadInputsRef.current.get(pageId)?. click(),
       delete: deletePage,
       select: activatePage,
       createBlank: createBlankPage,
@@ -2610,23 +2758,6 @@ export function EditorWorkspace({
     fabricCanvas.requestRenderAll()
   }
   const activateSelectedImageTool = activateSelectedObjectTool
-  const applyImageTint = (color: string) => {
-    const selected = canvas.selected
-    if (!(selected instanceof FabricImage) || !fabricCanvas) return
-
-    setImageTintColor(color)
-    const tintFilter = selected.filters.find((filter) => filter instanceof filters.BlendColor)
-    if (tintFilter instanceof filters.BlendColor) {
-      tintFilter.color = color
-      tintFilter.mode = 'tint'
-      tintFilter.alpha = 0.55
-    } else {
-      selected.filters.push(new filters.BlendColor({ color, mode: 'tint', alpha: 0.55 }))
-    }
-    selected.applyFilters()
-    fabricCanvas.requestRenderAll()
-    fabricCanvas.fire('object:modified', { target: selected })
-  }
 
   return (
     <section
@@ -2878,6 +3009,7 @@ export function EditorWorkspace({
                 >
                   {canvas.selectedIsImage ? <>
                     <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={onEditImage} title="Edit image" aria-label="Edit image"><Pencil size={15} /><span>Edit</span></button>
+                    {/* <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onOpenColour() }} title="Edit image colours" aria-label="Edit image colours"><Palette size={15} /><span>Colour</span></button> */}
                     {canvas.selected.get(BASE_IMAGE_PROPERTY) === true && <button type="button" className="selected-image-toolbar-label-button selected-image-toolbar-edit-button" onClick={replaceActivePageImage} title="Replace image" aria-label="Replace image"><Replace size={15} /><span>Replace</span></button>}
                     <button
                       type="button"
@@ -2894,14 +3026,14 @@ export function EditorWorkspace({
                       <span>{background.isRemoving ? "Removing…" : "BG Remover"}</span>
                     </button>
                     <button type="button" onClick={() => activateSelectedImageTool("adjust")} title="Adjust image" aria-label="Adjust image"><SlidersHorizontal size={18} /></button>
-                    <label className="selected-image-color-swatch" title="Tint image" aria-label="Tint image">
-                      <input
-                        type="color"
-                        value={imageTintColor}
-                        onChange={(event) => applyImageTint(event.target.value)}
-                        aria-label="Image tint color"
-                      />
-                    </label>
+                    <button
+                      type="button"
+                      className="selected-image-color-swatch"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => { event.stopPropagation(); onOpenColour() }}
+                      title="Edit image colours"
+                      aria-label="Edit image colours"
+                    ><Palette size={16} /></button>
                     <button type="button" className="selected-image-toolbar-label-button" onClick={() => tools.beginCrop()} title="Crop image" aria-label="Crop image"><Crop size={15} /><span>Crop</span></button>
                     <button
                       ref={flipButtonRef}
@@ -3074,22 +3206,22 @@ export function EditorWorkspace({
                       >
                         <Plus size={16} />
                       </button>
-                      <label className="selected-text-color" title="Text color" aria-label="Text color">
-                        <span
+                      <button
+                        type="button"
+                        className="selected-text-color"
+                        title="Text colour"
+                        aria-label="Open text colour sidebar"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => { event.stopPropagation(); onOpenColour() }}
+                      >
+                        <Palette size={15} />
+                        {/* <span>Colour</span> */}
+                        {/* <span
                           className="selected-text-color-swatch"
                           style={{ backgroundColor: typeof text.selected.fill === "string" ? text.selected.fill : text.color }}
                           aria-hidden="true"
-                        />
-                        <input
-                          type="color"
-                          aria-label="Text color"
-                          value={typeof text.selected.fill === "string" ? text.selected.fill : text.color}
-                          onChange={(event) => {
-                            text.setColor(event.target.value)
-                            text.update("fill", event.target.value)
-                          }}
-                        />
-                      </label>
+                        /> */}
+                      </button>
                       <span className="selected-text-divider" aria-hidden="true" />
                       <button
                         type="button"
@@ -3534,9 +3666,133 @@ export function EditorWorkspace({
               )
             })}
  
-            <button type="button" className="page-thumbnail-add" onClick={addPage} disabled={pagesSwitching} aria-label="Add page" title="Add page">
-              <CopyPlus size={30} strokeWidth={1} aria-hidden="true" />
-            </button>
+            {/* <button type="button" className="page-thumbnail-add" onClick={addPage} disabled={pagesSwitching} aria-label="Add page" title="Add page">
+              <CopyPlus size={30} strokeWidth={1} aria-hidden="true" /> */}
+                <div className="page-thumbnail-add-group">
+              <button type="button" className="page-thumbnail-add" onClick={addPage} disabled={pagesSwitching} aria-label="Add page at current size" title="Add page at current size">
+                <CopyPlus size={26} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                ref={pageSizeTriggerRef}
+                type="button"
+                className="page-thumbnail-size-toggle"
+                onClick={openPageSizeMenu}
+                disabled={pagesSwitching}
+                aria-label="Choose an Instagram page size"
+                title="Add an Instagram-sized page"
+                aria-haspopup="dialog"
+                aria-expanded={pageSizeMenu !== null}
+              >
+                <ChevronDown size={16} aria-hidden="true" />
+              </button>
+            </div>
+            {pageSizeMenu && createPortal(
+              <div
+                ref={pageSizeMenuRef}
+                className="page-size-menu"
+                role="dialog"
+                aria-label={selectedPageSizePlatform ? `${selectedPageSizePlatform.name} page sizes` : 'Social media page sizes'}
+                style={{ left: pageSizeMenu.left, top: pageSizeMenu.top, maxHeight: pageSizeMenu.maxHeight }}
+              >
+                <div className="page-size-menu-heading">
+                  <span className="page-size-menu-heading-main">
+                    {selectedPageSizePlatform && (
+                      <button
+                        type="button"
+                        className="page-size-menu-back"
+                        onClick={() => {
+                          setPageSizePlatformId(null)
+                          setPageSizeSearch('')
+                        }}
+                        aria-label="Back to social platforms"
+                      >
+                        <ChevronLeft size={18} aria-hidden="true" />
+                      </button>
+                    )}
+                    <span className="page-size-menu-title">
+                      {selectedPageSizePlatform
+                        ? (() => {
+                            const Icon = pageSizePlatformIcons[selectedPageSizePlatform.icon]
+                            return <Icon size={17} aria-hidden="true" />
+                          })()
+                        : <UsersRound size={17} aria-hidden="true" />}
+                      {selectedPageSizePlatform?.name ?? 'Social Media'}
+                    </span>
+                  </span>
+                  <button type="button" onClick={() => setPageSizeMenu(null)} aria-label="Close page size menu">×</button>
+                </div>
+                <label className="page-size-menu-search">
+                  <Search size={16} aria-hidden="true" />
+                  <input
+                    autoFocus
+                    value={pageSizeSearch}
+                    onChange={(event) => setPageSizeSearch(event.target.value)}
+                    placeholder="Search"
+                    aria-label={selectedPageSizePlatform ? `Search ${selectedPageSizePlatform.name} page sizes` : 'Search social platforms'}
+                  />
+                </label>
+                {selectedPageSizePlatform ? (
+                  <div className="page-size-menu-options">
+                    {matchingPageSizePresets.map((preset) => {
+                      const previewScale = Math.min(54 / preset.width, 54 / preset.height)
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className="page-size-preset-card"
+                          onClick={() => createPresetPage(preset)}
+                          disabled={pagesSwitching}
+                          title={`Create ${preset.name} at ${preset.width} × ${preset.height} px`}
+                        >
+                          <span className="page-size-preset-preview-wrap">
+                            <span
+                              className="page-size-preset-preview"
+                              style={{ width: preset.width * previewScale, height: preset.height * previewScale }}
+                            >
+                              {(() => {
+                                const Icon = pageSizePlatformIcons[selectedPageSizePlatform.icon]
+                                return <Icon size={14} aria-hidden="true" />
+                              })()}
+                            </span>
+                          </span>
+                          <strong>{preset.name}</strong>
+                          <small>{preset.width} × {preset.height} px</small>
+                        </button>
+                      )
+                    })}
+                    {!matchingPageSizePresets.length && <p className="page-size-menu-empty">No matching sizes.</p>}
+                  </div>
+                ) : (
+                  <div className="page-size-platform-options">
+                    {SOCIAL_PLATFORMS.filter((platform) =>
+                      `${platform.name} ${platform.description}`.toLowerCase().includes(pageSizeSearch.trim().toLowerCase()),
+                    ).map((platform) => {
+                      const Icon = pageSizePlatformIcons[platform.icon]
+                      const platformPresetCount = SOCIAL_CANVAS_PRESETS.filter((preset) => preset.platformId === platform.id).length
+                      return (
+                        <button
+                          key={platform.id}
+                          type="button"
+                          className="page-size-platform-card"
+                          onClick={() => {
+                            setPageSizePlatformId(platform.id)
+                            setPageSizeSearch('')
+                          }}
+                        >
+                          <span className={`page-size-platform-icon page-size-platform-icon-${platform.id}`}><Icon size={21} aria-hidden="true" /></span>
+                          <strong>{platform.name}</strong>
+                          <small>{platformPresetCount} sizes</small>
+                        </button>
+                      )
+                    })}
+                    {!SOCIAL_PLATFORMS.some((platform) =>
+                      `${platform.name} ${platform.description}`.toLowerCase().includes(pageSizeSearch.trim().toLowerCase()),
+                    ) && <p className="page-size-menu-empty">No matching platforms.</p>}
+                  </div>
+                )}
+              </div>,
+              document.body,
+            )}
           </div>
         </div>
       )}

@@ -8,6 +8,7 @@ import { EditorWorkspace } from "./EditorWorkspace";
 import { ToolPanel } from "./ToolPanel";
 import { ToolRail } from "./ToolRail";
 import { EditImageSidebar } from "./panels/EditImageSidebar";
+import { ColourSidebar } from "./panels/ColourSidebar";
 import type { EditorShellProps, EditorTool } from "../model/types";
 
 export function EditorShell({
@@ -22,6 +23,8 @@ export function EditorShell({
   const [closedCategory, setClosedCategory] = useState<SidebarCategoryId | null>(null);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [editImageOpen, setEditImageOpen] = useState(false);
+  const [editImageMode, setEditImageMode] = useState<'edit' | 'colour'>('edit');
+  const [colourSidebarOpen, setColourSidebarOpen] = useState(false);
   const [resizePanelOpen, setResizePanelOpen] = useState(false);
   const [backgroundPanelOpen, setBackgroundPanelOpen] = useState(false);
   const inferredCategory = getSidebarCategoryForTool(tools.active);
@@ -37,6 +40,7 @@ export function EditorShell({
   const setActiveSidebarCategory = (category: SidebarCategoryId | null) => {
     setBackgroundPanelOpen(false);
     setEditImageOpen(false);
+    setColourSidebarOpen(false);
     setResizePanelOpen(false);
     if (category === null) {
       if (activeSidebarCategory === "projects") {
@@ -53,6 +57,7 @@ export function EditorShell({
   const activateToolPanel = (tool: EditorTool) => {
     setBackgroundPanelOpen(false);
     setEditImageOpen(false);
+    setColourSidebarOpen(false);
     setResizePanelOpen(false);
     setClosedCategory(null);
     setProjectsOpen(false);
@@ -105,12 +110,14 @@ export function EditorShell({
       <section className="editor-body">
         {showEditorTools && (
           <ToolRail
-            activeCategory={editImageOpen || resizePanelOpen || backgroundPanelOpen ? null : activeSidebarCategory}
+            activeCategory={editImageOpen || colourSidebarOpen || resizePanelOpen || backgroundPanelOpen ? null : activeSidebarCategory}
             setActiveCategory={setActiveSidebarCategory}
           />
         )}
         {showEditorTools && editImageOpen && canvas.selectedIsImage ? (
-          <EditImageSidebar key={canvas.objects.indexOf(canvas.selected!)} onClose={() => setEditImageOpen(false)} />
+          <EditImageSidebar key={canvas.objects.indexOf(canvas.selected!)} mode={editImageMode} onClose={() => setEditImageOpen(false)} />
+        ) : showEditorTools && colourSidebarOpen ? (
+          <ColourSidebar onClose={() => setColourSidebarOpen(false)} />
         ) : showEditorTools && (backgroundPanelOpen || activeSidebarCategory) && (
           <ToolPanel
             activeCategory={backgroundPanelOpen ? "tools" : activeSidebarCategory!}
@@ -131,9 +138,24 @@ export function EditorShell({
           setStageElement={setStageElement}
           registerWorkspaceOpener={registerWorkspaceOpener}
           activateToolPanel={activateToolPanel}
-          onEditImage={() => setEditImageOpen(true)}
+          onEditImage={() => {
+            setEditImageMode('edit')
+            setColourSidebarOpen(false)
+            setEditImageOpen(true)
+          }}
+          onOpenColour={() => {
+            setEditImageMode('colour')
+            setEditImageOpen(false)
+            setColourSidebarOpen(true)
+            setBackgroundPanelOpen(false)
+            setResizePanelOpen(false)
+            setProjectsOpen(false)
+            setClosedCategory(null)
+          }}
           onOpenBackground={() => {
             setBackgroundPanelOpen(true);
+            setEditImageOpen(false);
+            setColourSidebarOpen(false);
             setEditImageOpen(false);
             setResizePanelOpen(false);
             setProjectsOpen(false);
