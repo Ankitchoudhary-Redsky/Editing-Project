@@ -364,7 +364,9 @@ export function EditorWorkspace({
     submenuOpensLeft: boolean
   } | null>(null)
   const [rootPageDocumentId, setRootPageDocumentId] = useState('')
+  const [deletingPageId, setDeletingPageId] = useState<number | 'first' | null>(null)
   const nextPageIdRef = useRef(2)
+  const deletingPageRef = useRef(false)
   const pageUploadInputsRef = useRef(new Map<number, HTMLInputElement>())
   const firstPageUploadInputRef = useRef<HTMLInputElement | null>(null)
   const thumbnailElementsRef = useRef(new Map<number | null, HTMLElement>())
@@ -2505,8 +2507,11 @@ export function EditorWorkspace({
   }
 
   const deletePage = useCallback((pageId: number) => {
+    if (deletingPageRef.current) return
     const page = addedPages.find((item) => item.id === pageId)
     if (!page) return
+    deletingPageRef.current = true
+    setDeletingPageId(pageId)
     const pendingDocument = pageDocumentPromisesRef.current.get(pageId)
     const pageSources = [page.imageUrl, page.imageSource]
       .filter((source): source is string => Boolean(source))
@@ -2520,7 +2525,7 @@ export function EditorWorkspace({
     const nextPageId = addedPages.find((item) => item.id !== pageId)?.id ?? null
     const activation = activePageId === pageId ? activatePage(nextPageId, undefined, false) : Promise.resolve()
 
-    setAddedPages((pages) => pages.filter((item) => item.id !== pageId))
+    setPageOrder(pageOrder.filter((orderedPageId) => orderedPageId !== pageId))
     pageUploadInputsRef.current.delete(pageId)
     thumbnailElementsRef.current.delete(pageId)
     pageUploadVersionsRef.current.delete(pageId)
@@ -2547,6 +2552,7 @@ export function EditorWorkspace({
             tools.setNotice(`Page deleted, but some stored assets could not be removed: ${result.storageCleanupError}`)
           }
         }
+        setAddedPages((pages) => pages.filter((item) => item.id !== pageId))
       } catch (error) {
         if (page.documentId) {
           deletedRemotePageIdsRef.current.delete(page.documentId)
@@ -2560,10 +2566,13 @@ export function EditorWorkspace({
         setAddedPages((pages) => pages.some((item) => item.id === pageId)
           ? pages
           : [...pages, page])
+        setPageOrder(pageOrder)
         tools.setNotice(error instanceof Error
           ? `Page could not be deleted from cloud storage: ${error.message}`
           : 'Page could not be deleted from cloud storage.')
       } finally {
+        deletingPageRef.current = false
+        setDeletingPageId(null)
         if (page.imageUrl) {
           const usedByAnotherPage = addedPages.some(
             (item) => item.id !== pageId && item.imageUrl === page.imageUrl,
@@ -2575,39 +2584,60 @@ export function EditorWorkspace({
         }
       }
     })()
-  }, [activePageId, addedPages, activatePage, deletePageDocument, setAddedPages, tools])
+  }, [activePageId, addedPages, activatePage, deletePageDocument, pageOrder, setAddedPages, setPageOrder, tools])
   const removeFirstPage = async () => {
-    await activatePage(null)
-    tools.deleteImage()
+    if (activePageId !== null) {
+      await flushPendingSave()
+      saveActivePage()
+    }
     return true
   }
 
   const handleDeleteFirstPage = async () => {
+    if (deletingPageRef.current) return
+    deletingPageRef.current = true
+    setDeletingPageId('first')
     const firstPageDocumentId = rootPageDocumentIdRef.current
     const firstPageImageSource = getPersistedPageState().pageOneImageSource
     const firstPageSources = firstPageImageSource ? [firstPageImageSource] : []
-    if (await removeFirstPage()) {
-      if (firstPageDocumentId) {
-        try {
-          const result = await deletePageDocument(firstPageDocumentId, firstPageSources)
-          if (result.deleted) markPageDocumentDeleted(firstPageDocumentId)
-          if (result.storageCleanupError) {
-            tools.setNotice(`Page deleted, but some stored assets could not be removed: ${result.storageCleanupError}`)
-          }
-        } catch (error) {
-          tools.setNotice(error instanceof Error
-            ? `Page could not be deleted from cloud storage: ${error.message}`
-            : 'Page could not be deleted from cloud storage.')
-        }
+    try {
+      await removeFirstPage()
+      if (!firstPageDocumentId) {
+        tools.deleteImage()
+        rootPageDocumentIdRef.current = ''
+        setRootPageDocumentId('')
+        setPageOrder([null, ...pageOrder.filter((pageId) => pageId !== null)])
+        return
       }
-      return
-    }
-    await activatePage(null)
-    tools.deleteImage()
-    if (firstPageDocumentId) {
       try {
         const result = await deletePageDocument(firstPageDocumentId, firstPageSources)
         if (result.deleted) markPageDocumentDeleted(firstPageDocumentId)
+        const promotedPageId = pageOrder.find((pageId) =>
+          pageId !== null && addedPages.some((page) => page.id === pageId && page.documentId),
+        )
+        const promotedPage = addedPages.find((page) => page.id === promotedPageId && page.documentId) ??
+          addedPages.find((page) => Boolean(page.documentId))
+        if (promotedPage?.documentId) {
+          await openCollaborationDocument(promotedPage.documentId, false)
+          rootPageDocumentIdRef.current = promotedPage.documentId
+          setRootPageDocumentId(promotedPage.documentId)
+          setActivePageId(null)
+          const remainingPages = addedPages.filter((page) => page.id !== promotedPage.id)
+          setAddedPages(remainingPages)
+          setPageOrder([
+            null,
+            ...pageOrder.filter((pageId) => pageId !== null && pageId !== promotedPage.id),
+            ...remainingPages
+              .map((page) => page.id)
+              .filter((pageId) => !pageOrder.includes(pageId)),
+          ])
+          lastWorkspaceOrderRef.current = ''
+        } else {
+          tools.deleteImage()
+          rootPageDocumentIdRef.current = ''
+          setRootPageDocumentId('')
+          setPageOrder([null, ...pageOrder.filter((pageId) => pageId !== null)])
+        }
         if (result.storageCleanupError) {
           tools.setNotice(`Page deleted, but some stored assets could not be removed: ${result.storageCleanupError}`)
         }
@@ -2616,6 +2646,13 @@ export function EditorWorkspace({
           ? `Page could not be deleted from cloud storage: ${error.message}`
           : 'Page could not be deleted from cloud storage.')
       }
+    } catch (error) {
+      tools.setNotice(error instanceof Error
+        ? `Page could not be deleted: ${error.message}`
+        : 'Page could not be deleted.')
+    } finally {
+      deletingPageRef.current = false
+      setDeletingPageId(null)
     }
   }
 
@@ -2844,8 +2881,10 @@ export function EditorWorkspace({
                     <button type="button" onClick={replaceActivePageImage} disabled={pagesSwitching} aria-label="Replace image on active page" title="Replace image">
                       <RotateCcw size={17} />
                     </button>
-                    <button type="button" className="active-page-delete" onClick={deleteActivePage} disabled={pagesSwitching || !canDeleteActivePage} aria-label="Delete active page" title="Delete page">
-                      <Trash2 size={17} />
+                    <button type="button" className="active-page-delete" onClick={deleteActivePage} disabled={pagesSwitching || !canDeleteActivePage || deletingPageId !== null} aria-label={deletingPageId === (activePageId ?? 'first') ? 'Deleting active page' : 'Delete active page'} title={deletingPageId === (activePageId ?? 'first') ? 'Deleting page…' : 'Delete page'} aria-busy={deletingPageId === (activePageId ?? 'first')}>
+                      {deletingPageId === (activePageId ?? 'first')
+                        ? <LoaderCircle className="upload-spinner" size={17} />
+                        : <Trash2 size={17} />}
                     </button>
                   </div>
                   <input
@@ -3639,14 +3678,18 @@ export function EditorWorkspace({
                         <Copy size={14} />
                       </button>
                       <button
-                          type="button"
-                          className="page-thumbnail-action delete-thumbnail-action"
-                          aria-label={`Delete Page ${pageNumber}`}
-                          title="Delete page"
-                          onClick={() => isFirstPage ? void handleDeleteFirstPage() : deletePage(pageId as number)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        type="button"
+                        className="page-thumbnail-action delete-thumbnail-action"
+                        aria-label={deletingPageId === (isFirstPage ? 'first' : pageId) ? `Deleting Page ${pageNumber}` : `Delete Page ${pageNumber}`}
+                        title={deletingPageId === (isFirstPage ? 'first' : pageId) ? 'Deleting page…' : 'Delete page'}
+                        onClick={() => isFirstPage ? void handleDeleteFirstPage() : deletePage(pageId as number)}
+                        disabled={deletingPageId !== null}
+                        aria-busy={deletingPageId === (isFirstPage ? 'first' : pageId)}
+                      >
+                        {deletingPageId === (isFirstPage ? 'first' : pageId)
+                          ? <LoaderCircle className="upload-spinner" size={14} />
+                          : <Trash2 size={14} />}
+                      </button>
                     </div>
                   </div>
                   {!isFirstPage && <input
